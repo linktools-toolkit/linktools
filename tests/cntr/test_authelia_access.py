@@ -21,7 +21,7 @@ def _consumer(declarations: dict, *, nginx: bool = True, **overrides: object) ->
     from _harness import builtin_container_type
 
     reads = []
-    values = {"NGINX_AUTH_ENABLE": True, "NGINX_HTTPS_ENABLE": True,
+    values = {"NGINX_AUTH_ENABLED": True, "NGINX_HTTPS_ENABLED": True,
               "AUTHELIA_MIN_AUTH_LEVEL": 2, "NGINX_ROOT_DOMAIN": "example.test"}
     values.update(overrides)
 
@@ -154,8 +154,8 @@ def test_acl_references_are_producer_local_and_follow_declaration_order() -> Non
 @pytest.mark.parametrize("site,nginx,config", [
     (Nginx.site("", auth=lazy_load(fail)), True, {}),
     (Nginx.site(lazy_load(fail), auth=lazy_load(fail)), False, {}),
-    (Nginx.site("app.test", auth=False), True, {"NGINX_AUTH_ENABLE": fail}),
-    (Nginx.site("app.test"), True, {"NGINX_AUTH_ENABLE": False}),
+    (Nginx.site("app.test", auth=False), True, {"NGINX_AUTH_ENABLED": fail}),
+    (Nginx.site("app.test"), True, {"NGINX_AUTH_ENABLED": False}),
 ])
 def test_disabled_sites_or_auth_skip_lazy_access_rules(site: Nginx, nginx: bool, config: dict) -> None:
     authelia, reads = _consumer({"app": [site, Authelia.access(lazy_load(fail))]},

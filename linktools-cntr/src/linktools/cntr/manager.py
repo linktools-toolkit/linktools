@@ -311,6 +311,12 @@ class ContainerManager:
         Returns ``[]`` when nothing is installed instead of raising -- see
         ``prepare_installed_containers`` for the variant that rejects an empty installed project.
         """
+        from ._migrate import CONFIG_KEY_RENAMES
+        legacy = sorted(set(self.config.keys()).intersection(CONFIG_KEY_RENAMES))
+        if legacy:
+            raise ContainerError(
+                "Renamed configuration keys: %s. Run ct-cntr config migrate for persisted keys "
+                "and update environment/profile keys." % ", ".join(legacy))
         all_containers = self.containers
         containers = self.installed_state.get(resolve=True)
         for container in all_containers.values():

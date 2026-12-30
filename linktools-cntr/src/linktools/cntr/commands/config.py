@@ -116,7 +116,7 @@ class ConfigCommand(BaseCommandGroup):
         # Do not resolve schema-only fields that nobody has configured yet.
         for key in config.persisted_keys():
             try:
-                config.get(key)
+                config.validate_value(key, config.persisted_value(key))
             except Exception as exc:  # noqa: BLE001 - report every invalid key
                 errors.append(dict(key=key, error=str(exc)))
 
@@ -131,6 +131,16 @@ class ConfigCommand(BaseCommandGroup):
 
         if errors:
             raise ContainerError(f"{len(errors)} persisted config value(s) failed validation")
+
+    @subcommand("migrate", order=CONFIG_COMMAND_ORDER["migrate"], help="migrate renamed persisted config keys")
+    def on_command_migrate(self) -> None:
+        from .._migrate import CONFIG_KEY_RENAMES
+        config = _shared.manager.config
+        moved = config.rename_persisted_keys(CONFIG_KEY_RENAMES)
+        for key in moved:
+            self.logger.info("%s -> %s", key, CONFIG_KEY_RENAMES[key])
+        if not moved:
+            self.logger.info("No renamed persisted keys.")
 
     @subcommand("edit", order=CONFIG_COMMAND_ORDER["edit"], help="edit the config file in an editor")
     @subcommand_argument("--editor", help="editor to use to edit the file")

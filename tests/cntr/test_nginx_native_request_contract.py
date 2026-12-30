@@ -245,10 +245,11 @@ def test_native_waf_auth_metadata_and_credential_headers(fresh_manager, tmp_path
         producer = SimpleNamespace(name="native-fixture", config=Config(None, ConfigSchema(), [DictSource(config)]))
         site = _native_site(app_port)
 
-        def render(name, selected=site):
-            return nginx._render_site_template(producer, nginx.get_source_path("templates", name), selected)
+        def render(name, selected=site, **kwargs):
+            return nginx._render_site_template(producer, nginx.get_source_path("templates", name), selected, **kwargs)
 
-        root = render("nginx.conf", SimpleNamespace(template_vars={"generation_id": "native-test", "waf": True, "site_files": ("sites/native.conf",)}))
+        root = render("nginx.conf", SimpleNamespace(template_vars={"generation_id": "native-test"}),
+                      has_waf_sites=True, site_files=("sites/native.conf",))
         # The fixture changes only sandbox resources and loopback endpoint addresses.
         root = root.replace("include /etc/nginx/mime.types;", "")
         root = root.replace("/etc/nginx/managed/", str(tmp_path) + "/")
@@ -534,7 +535,8 @@ def test_native_fixture_template_contract_without_native_processes(fresh_manager
     server = nginx._render_site_template(
         producer, nginx.get_source_path("templates", "server.conf"), site, business=business)
     root = nginx._render_site_template(producer, nginx.get_source_path("templates", "nginx.conf"),
-        SimpleNamespace(template_vars={"generation_id": "native-test", "waf": True, "site_files": ("sites/native.conf",)}))
+        SimpleNamespace(template_vars={"generation_id": "native-test"}),
+                      has_waf_sites=True, site_files=("sites/native.conf",))
     assert "ssl_certificate /etc/certs/live/app.test_fullchain.pem;" in server
     assert "sites/native.conf" in root
     assert "http://127.0.0.1:8082" in business
@@ -612,17 +614,17 @@ def test_native_shared_host_keeps_public_and_authenticated_routes_isolated(fresh
                 'location ' + location + ' { {{ route_authorization() }} {{ proxy_headers() }} '
                 'proxy_pass http://127.0.0.1:' + str(app.server_port) + '; }')
             business.append(nginx._render_site_template(
-                producer, path, member, route_auth=True))
+                producer, path, member, route_level_auth=True))
         server = nginx._render_site_template(
             producer, nginx.get_source_path("templates", "server.conf"), public,
-            business="\n".join(business), sites=(public, admin), route_auth=True)
+            business="\n".join(business), sites=(public, admin), route_level_auth=True)
         server = server.replace("/etc/certs/live/", str(tmp_path) + "/")
         server = server.replace("http://authelia:9091", "http://127.0.0.1:" + str(auth.server_port))
 
         root = nginx._render_site_template(
             producer, nginx.get_source_path("templates", "nginx.conf"),
-            SimpleNamespace(template_vars={"generation_id": "native", "waf": False,
-                                  "site_files": ("sites/shared.conf",)}))
+            SimpleNamespace(template_vars={"generation_id": "native"}),
+            has_waf_sites=False, site_files=("sites/shared.conf",))
         root = root.replace("include /etc/nginx/mime.types;", "")
         root = root.replace("/etc/nginx/managed/", str(tmp_path) + "/")
         root = root.replace("/var/log/nginx/error.log", str(tmp_path / "error.log"))
@@ -753,7 +755,7 @@ server {
 }
 """.replace("PORT", str(origin_port))
         root = nginx._render_site_template(producer, nginx.get_source_path("templates", "nginx.conf"),
-            SimpleNamespace(template_vars={"waf": waf, "site_files": ()}))
+            SimpleNamespace(template_vars={}), has_waf_sites=waf)
         root = root.replace("include /etc/nginx/mime.types;", "")
         # Packaged nginx may use a root-owned absolute path despite the test prefix.
         root = root.replace("http {", "http {\n    client_body_temp_path " +

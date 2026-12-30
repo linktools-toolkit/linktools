@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 class _Config(Config):
     def __init__(self, **values: "Any") -> None:
         super().__init__(None, ConfigSchema(), [RuntimeOverrideSource()])
-        defaults = {"NGINX_AUTH_ENABLE": True, "NGINX_HTTPS_ENABLE": True,
+        defaults = {"NGINX_AUTH_ENABLED": True, "NGINX_HTTPS_ENABLED": True,
                     "NGINX_HTTPS_PORT": 443, "AUTHELIA_MIN_AUTH_LEVEL": 2}
         defaults.update(values)
         for key, value in defaults.items():

@@ -104,7 +104,7 @@ def test_nginx_explicit_selection_keeps_dns_and_account_preparation(tmp_path, mo
                               _rendered_site_files=({}, False))
     monkeypatch.setattr(container, "get_app_path", lambda *parts: tmp_path.joinpath(*parts))
     monkeypatch.setattr(container, "get_config", lambda key, **kwargs: {
-        "NGINX_HTTPS_ENABLE": True, "DNS_TOKEN": "test-token",
+        "NGINX_HTTPS_ENABLED": True, "DNS_TOKEN": "test-token",
     }[key])
     monkeypatch.setattr(container, "_render_site_template", lambda *args: "nginx configuration")
     permissions = []
@@ -300,8 +300,8 @@ def test_nginx_validation_explicitly_mounts_candidate_without_changing_deploymen
     from copy import deepcopy
     container = _container("100-nginx", monkeypatch)
     container.__dict__.update(sites={},  config_path=tmp_path / "candidate")
-    values = {"NGINX_WILDCARD_DOMAIN": False, "NGINX_WAF_ENABLE": False,
-              "NGINX_AUTH_ENABLE": False, "NGINX_HTTPS_ENABLE": https, "NGINX_ROOT_DOMAIN": "example.test"}
+    values = {"NGINX_WILDCARD_DOMAIN_ENABLED": False, "NGINX_WAF_ENABLED": False,
+              "NGINX_AUTH_ENABLED": False, "NGINX_HTTPS_ENABLED": https, "NGINX_ROOT_DOMAIN": "example.test"}
     monkeypatch.setattr(container, "get_config", lambda key, **kwargs: values[key])
     container.manager.config = SimpleNamespace(get=values.get)
     monkeypatch.setattr(container, "get_app_path", lambda *parts: tmp_path.joinpath("persistent", *parts))

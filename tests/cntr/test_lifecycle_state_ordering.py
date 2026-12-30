@@ -177,7 +177,7 @@ def test_partial_up_preserves_a_container_removed_from_installed_set(fresh_manag
     _neutralize_runtime(fresh_manager, monkeypatch)
     fresh_manager.running_state._mutate(lambda current: {"portainer", "safeline"})
     fresh_manager.installed_state.remove("safeline")
-    fresh_manager.config.set("NGINX_WAF_ENABLE", False)
+    fresh_manager.config.set("NGINX_WAF_ENABLED", False)
 
     fresh_manager.compose_operations.up(names=["portainer"])
 
@@ -189,7 +189,7 @@ def test_on_removed_hook_does_not_fire_for_named_operation(fresh_manager, monkey
     _neutralize_runtime(fresh_manager, monkeypatch)
     fresh_manager.running_state._mutate(lambda current: {"portainer", "safeline"})
     fresh_manager.installed_state.remove("safeline")
-    fresh_manager.config.set("NGINX_WAF_ENABLE", False)
+    fresh_manager.config.set("NGINX_WAF_ENABLED", False)
 
     calls = []
     original = LifecycleDispatcher._invoke_callback

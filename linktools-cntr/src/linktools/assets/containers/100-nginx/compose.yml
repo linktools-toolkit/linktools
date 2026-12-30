@@ -3,7 +3,7 @@ services:
     build:
       args:
         NGINX_TAG: '{{ NGINX_TAG }}'
-#     {% if NGINX_HTTPS_ENABLE %}
+#     {% if NGINX_HTTPS_ENABLED %}
         NGINX_ROOT_DOMAIN: {{ (NGINX_ROOT_DOMAIN ~ '') | tojson }}
         NGINX_CERT_DOMAINS: {{ "\n".join(container.acme_ssl_domains) | tojson }}
         ACME_SERVER: {{ config.get('ACME_SERVER') | tojson }}
@@ -11,7 +11,7 @@ services:
         ACME_ACCOUNT_EMAIL: {{ config.get('ACME_ACCOUNT_EMAIL') | tojson }}
         ACME_DNS_CREDENTIALS_DIGEST: '{{ utils.get_hash(container.acme_dns_environment, "sha256") }}'
 #     {% endif %}
-#   {% if NGINX_HTTPS_ENABLE %}
+#   {% if NGINX_HTTPS_ENABLED %}
       secrets:
         - cntr_acme_account
         - cntr_acme_dns
@@ -19,17 +19,17 @@ services:
     volumes:
       - '{{ container.config_path }}:/etc/nginx/managed:ro'
       - '{{ (APP_PATH/"certs") | mkdir | chown }}:/etc/certs'
-#   {% if NGINX_HTTPS_ENABLE %}
+#   {% if NGINX_HTTPS_ENABLED %}
       - '{{ container.get_app_path("acme-secrets") }}:/run/acme-secrets:ro'
 #   {% endif %}
     command: ["nginx", "-p", "/etc/nginx/", "-c", "/etc/nginx/managed/nginx.conf", "-g", "daemon off;"]
-#   {% if NGINX_HTTPS_ENABLE %}
+#   {% if NGINX_HTTPS_ENABLED %}
     environment:
       NGINX_HTTPS_PORT: '{{ NGINX_HTTPS_PORT }}'
 #   {% endif %}
     ports:
       - '{{ NGINX_HTTP_PORT }}:{{ NGINX_HTTP_PORT }}'
-#     {% if NGINX_HTTPS_ENABLE %}
+#     {% if NGINX_HTTPS_ENABLED %}
       - '{{ NGINX_HTTPS_PORT }}:{{ NGINX_HTTPS_PORT }}'
 #     {% endif %}
     healthcheck:
@@ -47,7 +47,7 @@ services:
 networks:
   nginx:
 
-# {% if NGINX_HTTPS_ENABLE %}
+# {% if NGINX_HTTPS_ENABLED %}
 secrets:
   cntr_acme_account:
     file: '{{ container.get_app_path("acme-build-account.tar") }}'

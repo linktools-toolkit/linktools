@@ -533,6 +533,10 @@ class PersistentSource(ConfigSource):
         full_values = {self._full(key): value for key, value in values.items()}
         self._store.save(**full_values)
 
+    def rename_keys(self, names: "dict[str, str]") -> "list[str]":
+        moved = self._store.rename_keys({self._full(old): self._full(new) for old, new in names.items()})
+        return [key[len(self._prefix):] for key in moved]
+
     def delete(self, key: str) -> bool:
         return self._store.remove(self._full(key))
 
@@ -1358,6 +1362,27 @@ class Config:
         for source in self._sources:
             known.update(source.keys())
         return sorted(known)
+
+    def rename_persisted_keys(self, names: "dict[str, str]") -> "list[str]":
+        """Migrate raw persisted keys in one write without resolving providers."""
+        if self.is_read_only_resolution():
+            raise ConfigError("Persistent config changes are unavailable during read-only resolution")
+        persistent = self._find(PersistentSource)
+        if persistent is None:
+            raise ConfigError("no PersistentSource configured")
+        moved = persistent.rename_keys(names)
+        self._resolver.clear_memo()
+        return moved
+
+    def persisted_value(self, key: str) -> "Any":
+        """Read the stored raw value without applying higher-priority sources."""
+        persistent = self._find(PersistentSource)
+        if persistent is None:
+            raise ConfigNotFoundError("config %r is not persisted" % key)
+        raw, present = persistent.get(key)
+        if not present:
+            raise ConfigNotFoundError("config %r is not persisted" % key)
+        return raw
 
     def persisted_keys(self) -> "list[str]":
         """Keys already answered/configured in the PersistentSource.

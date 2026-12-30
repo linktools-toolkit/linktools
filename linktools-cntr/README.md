@@ -345,3 +345,20 @@ SafeLine 首次渲染时生成并保存两份独立的内部凭据：Detector、
 `SAFELINE_MGT_INTERNAL_TOKEN`。它们不使用网页 API Token。升级时用更新后的 Compose
 重建相关 SafeLine 容器，单纯重启不会更新容器环境。
 详见 [网络与回源契约](docs/integrations.md#nginx-and-safeline-networks)。
+
+### Upgrading renamed configuration keys
+
+Run `ct-cntr config migrate` once before using the new configuration contract.
+It atomically moves persisted keys without resolving providers; conflicting
+values are reported instead of overwritten. Update environment variables and
+profile configuration separately before starting containers.
+
+The canonical boolean keys are `NGINX_HTTPS_ENABLED`, `NGINX_AUTH_ENABLED`,
+`NGINX_WAF_ENABLED`, `NGINX_WILDCARD_DOMAIN_ENABLED`,
+`AUTHELIA_ADMIN_AUTH_ENABLED`, `SAFELINE_AUTH_ENABLED`,
+`PORTAINER_AUTH_ENABLED`, `FLARE_AUTH_ENABLED` and `FLARE_LOGIN_ENABLED`.
+Old names are not runtime aliases. Service declarations retain
+`auth=True/False/None` and `waf=True/False/None`; for additional policy
+parameters use `Nginx.Auth(enabled=..., bypass=..., headers=...)` or
+`Nginx.Waf(enabled=..., bypass=...)`. None inherits the global switch.
+Existing native application environment variable names are unaffected.

@@ -1,5 +1,5 @@
 {% macro route_authorization() -%}
-{% if route_auth | default(false) -%}
+{% if route_level_auth -%}
 {% if site.auth -%}
 set $auth_endpoint_{{ site.var_name }} 0;
 set $auth_proof_{{ site.var_name }} 0;

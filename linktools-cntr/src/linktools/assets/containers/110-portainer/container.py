@@ -20,7 +20,7 @@ class Container(BaseContainer):
         return dict(
             PORTAINER_TAG="alpine",
             PORTAINER_DOMAIN=Nginx.domain(self),
-            PORTAINER_AUTH_ENABLE=ConfigField(cast=bool, default=True),
+            PORTAINER_AUTH_ENABLED=ConfigField(cast=bool, default=True),
             PORTAINER_PORT=ConfigField(cast=int, default=9000),
         )
 
@@ -30,8 +30,10 @@ class Container(BaseContainer):
             self,
             domain=ConfigRef("PORTAINER_DOMAIN"),
             proxy="http://portainer:9000",
-            auth=ConfigLazy(lambda config: None if config.get("PORTAINER_AUTH_ENABLE") else False),
-            auth_bypass=(r"\.(css|js)$",),
+            auth=Nginx.Auth(
+                enabled=ConfigLazy(lambda config: None if config.get("PORTAINER_AUTH_ENABLED") else False),
+                bypass=(r"\.(css|js)$",),
+            ),
             extensions=[
                 Flare.links(
                     Flare.public(),

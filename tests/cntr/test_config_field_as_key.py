@@ -118,7 +118,7 @@ def test_container_has_no_get_config_later_alias() -> None:
 def test_nginx_domain_provider_via_configfield_key(fresh_manager):
     from linktools.cntr.ext import Nginx
 
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", False)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", False)
     fresh_manager.config.set("NGINX_ROOT_DOMAIN", "_")
     portainer = fresh_manager.containers["portainer"]
     field = ConfigField(name="SOME_DOMAIN", provider=Nginx.domain(portainer, "x"))
@@ -142,7 +142,7 @@ def test_third_party_nginx_domain_provider_uses_builtin_schema(tmp_path, capsys,
     manager.installed_state.add("nginx")
 
     manager.prepare_installed_containers()
-    manager.config.set("NGINX_HTTPS_ENABLE", False)
+    manager.config.set("NGINX_HTTPS_ENABLED", False)
     manager.config.set("NGINX_ROOT_DOMAIN", "_")
 
     assert container.config.get("AIONUI_DOMAIN") == "_"

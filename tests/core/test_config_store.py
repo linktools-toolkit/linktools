@@ -297,3 +297,16 @@ def test_two_namespaces_of_the_same_store_can_nest_transactions(store):
             tx_b.set("k", "b-value")
     assert a.get("k") == "a-value"
     assert b.get("k") == "b-value"
+
+
+def test_rename_keys_is_atomic_and_does_not_overwrite(store):
+    store.save(old=False, unrelated={"value": "unchanged"}, conflict="old", new_conflict="new")
+    with pytest.raises(ConfigError, match="conflicting config keys"):
+        store.rename_keys({"old": "new", "conflict": "new_conflict"})
+    assert store.get("old") is False and "new" not in store
+    assert store.rename_keys({"old": "new"}) == ["old"]
+    assert store.get("new") is False and "old" not in store
+    assert store.get("unrelated") == {"value": "unchanged"}
+    revision = store.revision
+    assert store.rename_keys({"old": "new"}) == []
+    assert store.revision == revision

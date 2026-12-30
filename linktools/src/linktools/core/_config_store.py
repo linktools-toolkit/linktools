@@ -173,6 +173,25 @@ class ConfigStore(object):
                 self._touch()
         return removed
 
+    def rename_keys(self, names: "dict[str, str]") -> "list[str]":
+        """Atomically move stored keys without overwriting conflicting values."""
+        with self._locked():
+            data = dict(self._data)
+            moved = []
+            for old, new in names.items():
+                if old == new or old not in data:
+                    continue
+                if new in data and data[new] != data[old]:
+                    raise ConfigError("conflicting config keys %r and %r" % (old, new))
+                data[new] = data.pop(old)
+                moved.append(old)
+            if moved:
+                previous = self._data
+                self._data = data
+                self._flush_or_recover(previous)
+                self._touch()
+            return moved
+
     def _flush_or_recover(self, previous: "dict[str, Any]") -> None:
         """Write ``self._data`` to disk; on failure, synchronise memory to
         the best-known persisted state and re-raise the original exception.

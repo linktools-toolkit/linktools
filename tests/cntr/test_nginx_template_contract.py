@@ -23,9 +23,9 @@ if TYPE_CHECKING:
 
 def make_site(**kwargs):
     values = dict(server_name="app.example.test", https=True, waf=True, auth=True,
-                  proxy="http://app:8080", auth_headers={"Authorization": 'Bearer "$host"'})
+                  proxy="http://app:8080", auth_bypass=(), waf_bypass=(), default_server=False, template_vars={}, auth_headers={"Authorization": 'Bearer "$host"'})
     values.update(kwargs)
-    site = Nginx.site(**values)
+    site = SimpleNamespace(**values)
     site.key = "web"
     site.var_name = "s_test"
     return site
@@ -34,9 +34,9 @@ def make_site(**kwargs):
 def prepared_config(nginx):
     """Render the immutable inputs consumed by the current Nginx lifecycle."""
     files, waf = nginx._rendered_site_files
-    root = SimpleNamespace(template_vars={"waf": waf, "site_files": tuple(files)})
+    root = SimpleNamespace(template_vars={})
     rendered = nginx._render_site_template(
-        nginx, nginx.get_source_path("templates", "nginx.conf"), root)
+        nginx, nginx.get_source_path("templates", "nginx.conf"), root, has_waf_sites=waf, site_files=tuple(files))
     return dict(files, **{"nginx.conf": rendered})
 
 
@@ -94,8 +94,7 @@ def test_auth_maps_require_exact_success_without_regex_capture_side_effects(fres
 def test_auth_status_regex_is_shared_and_only_bound_from_subrequests(fresh_manager):
     nginx = fresh_manager.containers["nginx"]
     source = nginx.get_source_path("templates", "nginx.conf")
-    root = nginx._render_site_template(nginx, source, SimpleNamespace(
-        template_vars={"waf": False, "site_files": ()}))
+    root = nginx._render_site_template(nginx, source, SimpleNamespace(template_vars={}), has_waf_sites=False)
     assert root.count("map $upstream_status $auth_response_success") == 1
     status_map = root.split("map $upstream_status $auth_response_success", 1)[1].split("}", 1)[0]
     assert "volatile;" in status_map
@@ -273,9 +272,9 @@ def test_shared_hostname_routes_merge_with_independent_auth_maps(fresh_manager, 
     api_template.write_text("location /api { return 204; }")
     web_template.write_text("location /web { return 204; }")
     api = generation_site(nginx, "api", template=api_template, https=True,
-                          auth=True, auth_bypass=(r"^/public/",))
+                          auth=Nginx.Auth(bypass=(r"^/public/",)))
     web = generation_site(nginx, "web", template=web_template, https=True,
-                          auth=True, auth_bypass=(r"^/public/",))
+                          auth=Nginx.Auth(bypass=(r"^/public/",)))
     nginx.__dict__["sites"] = {site._declaration: site for site in (api, web)}
     files = prepared_config(nginx)
     servers = [value for name, value in files.items() if name.startswith("sites/")]
@@ -304,8 +303,8 @@ def test_shared_hostname_preserves_independent_auth_and_bypass(fresh_manager, tm
         'proxy_pass http://protected:8080; }')
     public = generation_site(nginx, "public", template=public_template, https=True, auth=False)
     protected = generation_site(
-        nginx, "protected", template=protected_template, auth=True, https=True,
-        auth_bypass=(r"^/admin/free",))
+        nginx, "protected", template=protected_template, https=True,
+        auth=Nginx.Auth(bypass=(r"^/admin/free",)))
     nginx.__dict__["sites"] = {site._declaration: site for site in (public, protected)}
     files = prepared_config(nginx)
     shared = files["sites/generated.conf"]
@@ -347,8 +346,8 @@ def test_shared_hostname_accepts_equivalent_quoted_native_auth(fresh_manager, tm
 
 def test_shared_hostname_rejects_incompatible_waf_policies(fresh_manager):
     nginx = fresh_manager.containers["nginx"]
-    api = generation_site(nginx, "api", waf=True, waf_bypass=(r"^/api/public/",))
-    web = generation_site(nginx, "web", waf=True, waf_bypass=(r"^/web/public/",))
+    api = generation_site(nginx, "api", waf=Nginx.Waf(bypass=(r"^/api/public/",)))
+    web = generation_site(nginx, "web", waf=Nginx.Waf(bypass=(r"^/web/public/",)))
     nginx.__dict__["sites"] = {site._declaration: site for site in (api, web)}
     with pytest.raises(ContainerError, match="Incompatible nginx routing policies"):
         prepared_config(nginx)
@@ -429,7 +428,7 @@ def test_original_field_definition_drives_native_values_and_snapshot(fresh_manag
     )
     root = nginx._render_site_template(
         nginx, nginx.get_source_path("templates", "nginx.conf"),
-        SimpleNamespace(template_vars={"waf": True, "site_files": ()}))
+        SimpleNamespace(template_vars={}), has_waf_sites=True)
     assert "map $server_port $original_host {\n        default $custom_host;" in root
     assert "$http_x_proxy_original_" not in root
     assert "$waf_origin_valid" not in root
@@ -450,7 +449,7 @@ def test_identity_field_definition_drives_capture_output_and_protection(fresh_ma
     site = make_site()
     for source in ("server.conf", "maps.conf", "default.conf"):
         rendered = nginx._render_site_template(
-            nginx, nginx.get_source_path("templates", source), site, route_auth=True)
+            nginx, nginx.get_source_path("templates", source), site, route_level_auth=True)
         assert "email" not in rendered.lower()
         assert "display" in rendered.lower()
     headers = dict(nginx.header_items(site))

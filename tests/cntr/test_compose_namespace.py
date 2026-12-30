@@ -115,7 +115,7 @@ def test_compose_with_dependencies_expands_selection(monkeypatch, fresh_manager)
 def test_nginx_joins_safeline_tengine_network(monkeypatch, fresh_manager, installed, waf, prefix, origin, override):
     if not installed:
         fresh_manager.installed_state.remove("safeline")
-    fresh_manager.config.set("NGINX_WAF_ENABLE", waf)
+    fresh_manager.config.set("NGINX_WAF_ENABLED", waf)
     if override:
         fresh_manager.config.set("SAFELINE_SUBNET_PREFIX", prefix)
         fresh_manager.config.set("SAFELINE_ORIGIN_SUBNET_PREFIX", origin)

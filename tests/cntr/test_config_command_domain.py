@@ -115,3 +115,28 @@ def test_get_missing_unknown_key_raises():
 
     with pytest.raises(ConfigNotFoundError):
         ConfigCommand().on_command_get(keys=["UNDECLARED_MISSING"])
+
+
+def test_validate_checks_raw_persisted_value_under_runtime_override(fresh_manager):
+    from linktools.core import ConfigField
+
+    fresh_manager.config.define(ConfigField(name="TEST_PORT", cast=int))
+    fresh_manager.config.persist("TEST_PORT", "invalid")
+    fresh_manager.config.set("TEST_PORT", 8080)
+    with pytest.raises(ContainerError):
+        ConfigCommand().on_command_validate()
+
+
+def test_migrate_renamed_configuration_preserves_values(fresh_manager):
+    fresh_manager.config.persist("NGINX_AUTH_ENABLE", False)
+    fresh_manager.config.persist("NGINX_WAF_ENABLE", True)
+    fresh_manager.config.persist("NGINX_ROOT_DOMAIN", "example.test")
+    with pytest.raises(ContainerError, match="Renamed configuration keys"):
+        fresh_manager.load_installed_config_metadata()
+    ConfigCommand().on_command_migrate()
+    fresh_manager.load_installed_config_metadata()
+    assert fresh_manager.config.get("NGINX_AUTH_ENABLED") is False
+    assert fresh_manager.config.get("NGINX_WAF_ENABLED") is True
+    assert fresh_manager.config.get("NGINX_ROOT_DOMAIN") == "example.test"
+    assert "NGINX_AUTH_ENABLE" not in fresh_manager.config.persisted_keys()
+    assert "NGINX_WAF_ENABLE" not in fresh_manager.config.persisted_keys()

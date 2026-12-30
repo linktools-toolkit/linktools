@@ -14,7 +14,7 @@ def test_portainer_site_is_independent_of_navigation(fresh_manager):
     first = portainer.integrations[0]
     assert isinstance(first, Nginx)
     assert first.proxy == "http://portainer:9000"
-    assert first.auth_bypass == (r"\.(css|js)$",)
+    assert first.auth.bypass == (r"\.(css|js)$",)
     assert first is portainer.integrations[0]
     assert not hasattr(first, "local_id")
 
@@ -73,7 +73,7 @@ def test_navigation_is_declared_without_resolving_lazy_urls(fresh_manager, monke
         container = fresh_manager.containers[name]
         original = container.get_config
         monkeypatch.setattr(container, "get_config", lambda key, *args, _get=original, **kwargs:
-                            _get(key, *args, **kwargs) if key.endswith("AUTH_ENABLE") else fail())
+                            _get(key, *args, **kwargs) if key.endswith("AUTH_ENABLED") else fail())
         links = [value for value in Integration.iter_declarations(container.integrations) if isinstance(value, Flare)]
         assert links
         assert all(isinstance(link, Flare) for link in links)
@@ -105,7 +105,7 @@ def test_partial_nginx_selection_refreshes_full_navigation_snapshot(fresh_manage
     import yaml
 
     fresh_manager.config.set("NGINX_ROOT_DOMAIN", "example.test")
-    fresh_manager.config.set("NGINX_WILDCARD_DOMAIN", True)
+    fresh_manager.config.set("NGINX_WILDCARD_DOMAIN_ENABLED", True)
     fresh_manager.config.set("NGINX_HTTPS_PORT", 9443)
     operations = fresh_manager.compose_operations
     selection = operations.select(["nginx"], for_start=True)
@@ -169,7 +169,7 @@ def _site_navigation_manager(declarations, links=None, nginx=True):
     reads = []
     def config(key, **kwargs):
         reads.append(key)
-        return {"NGINX_HTTPS_ENABLE": True, "NGINX_HTTPS_PORT": 9443}[key]
+        return {"NGINX_HTTPS_ENABLED": True, "NGINX_HTTPS_PORT": 9443}[key]
     manager = object.__new__(ContainerManager)
     manager.config = Config(None, ConfigSchema(), [])
     manager.config.get = config
@@ -221,7 +221,7 @@ def test_navigation_uses_explicit_site_reference_and_skips_omitted_urls_lazily()
         {"name": "Referenced", "icon": "web", "desc": "Referenced", "link": "https://app.test:9443"},
         {"name": "Explicit", "icon": "web", "desc": "Explicit", "link": "custom://{{port}}"},
     ]
-    assert reads == ["NGINX_HTTPS_ENABLE", "NGINX_HTTPS_PORT"]
+    assert reads == ["NGINX_HTTPS_ENABLED", "NGINX_HTTPS_PORT"]
     assert omitted.url is None
 
 
@@ -255,7 +255,7 @@ def test_site_navigation_category_does_not_change_auth_and_paths_are_independent
     assert [link["link"] for link in result["bookmarks.yml"]["links"]] == [
         "https://app.test:9443", "https://app.test/one", "https://app.test/two?q=1"]
     assert declaration.auth is True
-    assert "NGINX_AUTH_ENABLE" not in reads
+    assert "NGINX_AUTH_ENABLED" not in reads
 
 
 def test_removed_attached_navigation_is_rejected_and_category_conflicts_remain():
@@ -279,7 +279,7 @@ def test_builtin_navigation_matches_complete_output_baseline(fresh_manager):
 
     for key, value in {
         "HOST": "host.example.test", "NGINX_ROOT_DOMAIN": "example.test",
-        "NGINX_WILDCARD_DOMAIN": True, "NGINX_HTTPS_ENABLE": True,
+        "NGINX_WILDCARD_DOMAIN_ENABLED": True, "NGINX_HTTPS_ENABLED": True,
         "NGINX_HTTPS_PORT": 9443, "LLDAP_WEB_PORT": 17170,
         "SAFELINE_PORT": 9200, "PORTAINER_PORT": 9000, "FLARE_PORT": 5000,
     }.items():
@@ -516,7 +516,7 @@ def test_flare_container_factory_requires_explicit_site_urls() -> None:
         {"category": "container", "name": "Referenced", "icon": "web",
          "link": "https://app.test:9443"},
     ]
-    assert reads == ["NGINX_HTTPS_ENABLE", "NGINX_HTTPS_PORT"]
+    assert reads == ["NGINX_HTTPS_ENABLED", "NGINX_HTTPS_PORT"]
     assert omitted.url is empty.url is disabled.url is None
     assert omitted.with_base_url("https://app.test").url is None
 
@@ -576,8 +576,8 @@ def test_flare_bookmarks_reject_application_categories() -> None:
 
 def test_authelia_admin_link_does_not_change_oidc_issuer(fresh_manager):
     fresh_manager.config.set("NGINX_ROOT_DOMAIN", "example.test")
-    fresh_manager.config.set("NGINX_WILDCARD_DOMAIN", True)
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", True)
+    fresh_manager.config.set("NGINX_WILDCARD_DOMAIN_ENABLED", True)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", True)
     fresh_manager.config.set("NGINX_HTTPS_PORT", 9443)
     authelia = fresh_manager.containers["authelia"]
     from linktools.cntr.ext import Flare
@@ -591,8 +591,8 @@ def test_authelia_admin_link_does_not_change_oidc_issuer(fresh_manager):
 def test_general_templates_expose_url_functions(fresh_manager, tmp_path):
     container = fresh_manager.containers["portainer"]
     fresh_manager.config.set("NGINX_ROOT_DOMAIN", "example.test")
-    fresh_manager.config.set("NGINX_WILDCARD_DOMAIN", True)
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", True)
+    fresh_manager.config.set("NGINX_WILDCARD_DOMAIN_ENABLED", True)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", True)
     fresh_manager.config.set("NGINX_HTTPS_PORT", 9443)
     template = tmp_path / "docker-compose.yml"
     template.write_text('{{ container.config.resolve(urls.load_nginx_url(site, "settings", queries={"mode": "a b"})) }}')

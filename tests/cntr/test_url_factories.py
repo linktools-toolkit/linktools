@@ -248,8 +248,8 @@ def test_nginx_inherited_domain_never_qualifies_an_unset_root(root, wildcard, na
 
     config = Config(None, ConfigSchema(), [DictSource({
         "NGINX_ROOT_DOMAIN": root,
-        "NGINX_WILDCARD_DOMAIN": wildcard,
-        "NGINX_HTTPS_ENABLE": False,
+        "NGINX_WILDCARD_DOMAIN_ENABLED": wildcard,
+        "NGINX_HTTPS_ENABLED": False,
         "NGINX_HTTP_PORT": 8080,
     })])
     producer = SimpleNamespace(

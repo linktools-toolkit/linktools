@@ -19,9 +19,7 @@ def integrations(self) -> "Integrations":
         Nginx.site(
             ConfigRef("APP_DOMAIN"),
             proxy="http://app:8080",
-            auth=None,
-            auth_bypass=(r"^/public/",),
-            waf_bypass=(),
+            auth=Nginx.Auth(enabled=None, bypass=(r"^/public/",)),
         ),
         Flare.public("App", "apps", "Application", load_nginx_url(ResolvedSite.find(self))),
         Flare.container(
@@ -120,7 +118,7 @@ without navigation still generates a proxy. The former registration arguments,
 `write_nginx_conf`, `load_exist_nginx_url`, and `append_ssl_domains` are removed.
 When migrating a legacy `write_nginx_conf(..., auth_enable=False)` call,
 set `Nginx.site(..., auth=False)` explicitly to retain its no-auth behavior.
-`auth=None` now inherits `NGINX_AUTH_ENABLE`; HTTP-only and public
+`auth=None` now inherits `NGINX_AUTH_ENABLED`; HTTP-only and public
 sites must use `auth=False` when global authentication is enabled.
 Migrate callers and templates together; there is no compatibility wrapper.
 
@@ -467,10 +465,10 @@ templates retain only the explicit context described below.
 - `https`, `waf`, and `auth`: `None` inherits, `False` disables, and `True`
   requires the global capability; missing providers fail closed
 - Browser authentication requires HTTPS
-- `auth_bypass` and `waf_bypass` independently match the normalized main-request
+- `Nginx.Auth.bypass` and `Nginx.Waf.bypass` independently match the normalized main-request
   path without query. A WAF exception preserves application authentication and
   does not change request limits on the origin.
-- `auth_headers` is literal data, injected only after actual successful
+- `Nginx.Auth.headers` is literal data, injected only after actual successful
   authentication; bypass and explicit native auth-off preserve client tokens
 - Native access rules belong to `Authelia.access`, independently of request authentication
 - Only a single literal hostname implies a public URL. Pattern/default sites
@@ -582,7 +580,7 @@ not control HTTP proxy or gRPC traffic.
 
 A custom template owns the server's business directives and locations, not its
 listeners, TLS, authentication endpoint or WAF forwarding. Context contains
-`site`, `container`, `nginx`, `config`, and `template_vars`, plus `route_auth=True` only
+`site`, `container`, `nginx`, `config`, and `template_vars`, plus `route_level_auth` (a boolean)
 when sharing a hostname requires location-level authentication. Read environment
 values with `config.get("KEY")`. Undefined fields fail rendering.
 
@@ -619,7 +617,7 @@ an empty value so nginx suppresses that header. Adding a separate native
 whole header set; call the macro in every location that needs customized headers.
 
 `Host` and ordinary `Authorization` can be overridden as above. If a header is
-explicitly configured in `auth_headers`, it is instead an authenticated credential:
+explicitly configured in `Nginx.Auth.headers`, it is instead an authenticated credential:
 its override is rejected to preserve the successful-authentication requirement.
 `X-Auth-*` identity headers are reserved. The former `X-Proxy-Original-*`
 headers are no longer used as metadata; application and auth locations still strip
@@ -670,7 +668,7 @@ Tengine's origin-network address at `.254:<NGINX_WAF_PORT>`. Set the SafeLine
 site upstream to the fixed Nginx address on that same network, by default
 `http://172.22.223.253:8000`. Nginx accepts TCP origin requests only from
 Tengine's exact address on the business network. Application routing and
-authentication run only at that origin. Explicit `waf_bypass` paths use a
+authentication run only at that origin. Explicit `Nginx.Waf.bypass` paths use a
 private, site-specific Unix socket on the same origin server, preserving the
 declared exception without exposing another TCP port or duplicating application
 routes. An unavailable Tengine does not fall back to this socket.

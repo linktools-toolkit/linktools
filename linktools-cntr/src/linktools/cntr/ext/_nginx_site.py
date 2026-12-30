@@ -109,15 +109,32 @@ class ResolvedSite:
         value = self.server_name
         return value if re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", value) else None
 
+    @cached_property
+    def _auth_policy(self) -> "Nginx.Auth":
+        from ._nginx import Nginx
+        value = self.producer.config.resolve(self._declaration.auth)
+        return value if type(value) is Nginx.Auth else Nginx.Auth(enabled=value)
+
+    @cached_property
+    def _waf_policy(self) -> "Nginx.Waf":
+        from ._nginx import Nginx
+        value = self.producer.config.resolve(self._declaration.waf)
+        return value if type(value) is Nginx.Waf else Nginx.Waf(enabled=value)
+
     def _switch(self, name: str) -> bool:
         if not self.enabled:
             return False
-        requested = self.producer.config.resolve(getattr(self._declaration, name))
+        if name == "auth":
+            requested = self.producer.config.resolve(self._auth_policy.enabled)
+        elif name == "waf":
+            requested = self.producer.config.resolve(self._waf_policy.enabled)
+        else:
+            requested = self.producer.config.resolve(self._declaration.https)
         if requested is not None and not isinstance(requested, bool):
             self._error(name + " must be None or a boolean")
         if requested is not None and not bool(requested):
             return False
-        global_value = self.producer.get_config("NGINX_%s_ENABLE" % name.upper(), type=bool)
+        global_value = self.producer.get_config("NGINX_%s_ENABLED" % name.upper(), type=bool)
         if requested is not None and bool(requested) and not global_value:
             self._error(name + " explicitly requires a disabled global capability")
         result = global_value if requested is None else bool(requested)
@@ -173,10 +190,8 @@ class ResolvedSite:
     def proxy(self) -> "Optional[str]":
         return self._text(self.producer.config.resolve(self._declaration.proxy), "proxy", optional=True) if self.enabled else None
 
-    def _sequence(self, field: str, active: bool = True) -> "tuple[str, ...]":
-        if not self.enabled or not active:
-            return ()
-        values = self.producer.config.resolve(getattr(self._declaration, field))
+    def _sequence(self, value: "Any", field: str) -> "tuple[str, ...]":
+        values = self.producer.config.resolve(value)
         if isinstance(values, (str, bytes)):
             self._error(field + " must be a sequence of strings")
         try:
@@ -184,10 +199,7 @@ class ResolvedSite:
         except TypeError:
             self._error(field + " must be a sequence of strings")
 
-    def _mapping(self, field: str, resolve: bool = True) -> "Mapping":
-        if not self.enabled:
-            return MappingProxyType({})
-        value = getattr(self._declaration, field)
+    def _mapping(self, value: "Any", field: str, resolve: bool = True) -> "Mapping":
         if resolve:
             value = self.producer.config.resolve(value)
         if not isinstance(value, Mapping):
@@ -196,26 +208,29 @@ class ResolvedSite:
 
     @cached_property
     def waf_bypass(self) -> "tuple[str, ...]":
-        return self._sequence("waf_bypass", self.waf)
+        return self._sequence(self._waf_policy.bypass, "waf.bypass") if self.waf else ()
 
     @cached_property
     def auth_bypass(self) -> "tuple[str, ...]":
-        return self._sequence("auth_bypass", self.auth)
+        return self._sequence(self._auth_policy.bypass, "auth.bypass") if self.auth else ()
 
     @cached_property
     def auth_headers(self) -> "Mapping[str, str]":
         if not self.auth:
             return MappingProxyType({})
-        return MappingProxyType({self._text(k, "auth_headers name"): self._text(v, "auth_headers value")
-                                 for k, v in self._mapping("auth_headers").items()})
+        headers = self._auth_policy.headers
+        if headers is None:
+            return MappingProxyType({})
+        return MappingProxyType({self._text(k, "auth.headers name"): self._text(v, "auth.headers value")
+                                 for k, v in self._mapping(headers, "auth.headers").items()})
 
     @cached_property
     def cert_domains(self) -> "tuple[str, ...]":
-        return self._sequence("cert_domains")
+        return self._sequence(self._declaration.cert_domains, "cert_domains") if self.enabled else ()
 
     @cached_property
     def template_vars(self) -> "Mapping":
-        return self._mapping("template_vars", resolve=False)
+        return self._mapping(self._declaration.template_vars, "template_vars", resolve=False) if self.enabled else MappingProxyType({})
 
     def resolve(self) -> "ResolvedSite":
         if not self.enabled:

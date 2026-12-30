@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Nginx declarations, lazy domain configuration, and site resolution."""
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ._base import Integration
@@ -17,6 +18,21 @@ class Nginx(Integration):
 
     consumer = "nginx"
 
+    @dataclass(frozen=True)
+    class Auth:
+        """Site authentication policy; a None enabled value inherits the global switch."""
+
+        enabled: "bool | ConfigValue | None" = True
+        bypass: "Sequence[str | ConfigValue] | ConfigValue" = ()
+        headers: "Mapping[str, str | ConfigValue] | ConfigValue | None" = None
+
+    @dataclass(frozen=True)
+    class Waf:
+        """Site WAF policy; a None enabled value inherits the global switch."""
+
+        enabled: "bool | ConfigValue | None" = True
+        bypass: "Sequence[str | ConfigValue] | ConfigValue" = ()
+
     @classmethod
     def site(
             cls,
@@ -24,9 +40,8 @@ class Nginx(Integration):
             proxy: "str | ConfigValue | None" = None,
             template: "PathType | ConfigValue | None" = None,
             https: "bool | ConfigValue | None" = None,
-            waf: "bool | ConfigValue | None" = None, waf_bypass: "Sequence[str | ConfigValue] | ConfigValue" = (),
-            auth: "bool | ConfigValue | None" = None, auth_bypass: "Sequence[str | ConfigValue] | ConfigValue" = (),
-            auth_headers: "Mapping[str, str | ConfigValue] | ConfigValue | None" = None,
+            waf: "Nginx.Waf | bool | ConfigValue | None" = None,
+            auth: "Nginx.Auth | bool | ConfigValue | None" = None,
             public_url: "str | ConfigValue | None" = None,
             cert_domains: "Sequence[str | ConfigValue] | ConfigValue" = (),
             template_vars: "Optional[Mapping[str, Any]]" = None,
@@ -41,9 +56,6 @@ class Nginx(Integration):
         self.https = https
         self.waf = waf
         self.auth = auth
-        self.waf_bypass = tuple(waf_bypass) if type(waf_bypass) in (tuple, list) else waf_bypass
-        self.auth_bypass = tuple(auth_bypass) if type(auth_bypass) in (tuple, list) else auth_bypass
-        self.auth_headers = {} if auth_headers is None else auth_headers
         self.public_url = public_url
         self.cert_domains = tuple(cert_domains) if type(cert_domains) in (tuple, list) else cert_domains
         self.template_vars = {} if template_vars is None else template_vars
@@ -58,7 +70,7 @@ class Nginx(Integration):
             if not container.containers["nginx"].enable:
                 return ""
             root = config.get("NGINX_ROOT_DOMAIN")
-            if (not config.get("NGINX_WILDCARD_DOMAIN", type=bool)
+            if (not config.get("NGINX_WILDCARD_DOMAIN_ENABLED", type=bool)
                     or not isinstance(root, str) or root.lower() in ("", "_", "localhost")
                     or root.rsplit(".", 1)[-1].isdigit()):
                 return root

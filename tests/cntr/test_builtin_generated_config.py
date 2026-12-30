@@ -104,9 +104,9 @@ def test_portainer_callback_declaration_is_lazy_and_auth_independent(monkeypatch
     module = builtin("110-portainer")
     container = instance(module)
     calls = []
-    values = {"PORTAINER_AUTH_ENABLE": portainer_auth, "PORTAINER_DOMAIN": "portainer.test",
-              "NGINX_AUTH_ENABLE": global_auth,
-              "NGINX_HTTPS_ENABLE": True, "NGINX_HTTPS_PORT": 443}
+    values = {"PORTAINER_AUTH_ENABLED": portainer_auth, "PORTAINER_DOMAIN": "portainer.test",
+              "NGINX_AUTH_ENABLED": global_auth,
+              "NGINX_HTTPS_ENABLED": True, "NGINX_HTTPS_PORT": 443}
 
     def config(key, **kwargs):
         calls.append(key)
@@ -122,7 +122,7 @@ def test_portainer_callback_declaration_is_lazy_and_auth_independent(monkeypatch
         declarations[0]: ResolvedSite(container, declarations[0], 0),
     })}
     assert declaration.resolve_redirect_uris(container.config) == ("https://portainer.test",)
-    assert calls == ["PORTAINER_DOMAIN", "NGINX_HTTPS_ENABLE", "NGINX_HTTPS_PORT"]
+    assert calls == ["PORTAINER_DOMAIN", "NGINX_HTTPS_ENABLED", "NGINX_HTTPS_PORT"]
 
 
 def test_flare_navigation_orders_producers_and_preserves_link_values():

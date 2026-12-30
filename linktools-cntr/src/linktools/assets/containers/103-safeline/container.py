@@ -28,7 +28,7 @@ class Container(BaseContainer):
             SAFELINE_TAG="latest",
             SAFELINE_IMAGE_PREFIX="chaitin",
             SAFELINE_DOMAIN=Nginx.domain(self),
-            SAFELINE_AUTH_ENABLE=ConfigField(cast=bool, default=True),
+            SAFELINE_AUTH_ENABLED=ConfigField(cast=bool, default=True),
             SAFELINE_POSTGRES_PASSWORD="Pg-pAssw0rd",
             SAFELINE_SUBNET_PREFIX="172.22.222",
             SAFELINE_ORIGIN_SUBNET_PREFIX="172.22.223",
@@ -50,11 +50,11 @@ class Container(BaseContainer):
             self,
             domain=ConfigRef("SAFELINE_DOMAIN"),
             proxy="https://safeline-mgt:1443",
-            auth=ConfigLazy(lambda config: None if config.get("SAFELINE_AUTH_ENABLE") else False),
-            auth_bypass=(r"\.(css|js)$",),
-            auth_headers={
-                "X-SLCE-API-TOKEN": ConfigRef("SAFELINE_API_TOKEN"),
-            },
+            auth=Nginx.Auth(
+                enabled=ConfigLazy(lambda config: None if config.get("SAFELINE_AUTH_ENABLED") else False),
+                bypass=(r"\.(css|js)$",),
+                headers={"X-SLCE-API-TOKEN": ConfigRef("SAFELINE_API_TOKEN")},
+            ),
             extensions=[
                 Flare.links(
                     Flare.public(),

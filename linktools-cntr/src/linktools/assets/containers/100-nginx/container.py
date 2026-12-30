@@ -131,37 +131,37 @@ class Container(BaseContainer):
     def fields(self) -> "dict[str, Any]":
         return dict(
             NGINX_TAG="stable-alpine",
-            NGINX_WILDCARD_DOMAIN=ConfigField.chain(AliasProvider("WILDCARD_DOMAIN"), default=False),
+            NGINX_WILDCARD_DOMAIN_ENABLED=ConfigField(cast=bool, default=False),
             NGINX_ROOT_DOMAIN=ConfigField.chain(
                 AliasProvider("ROOT_DOMAIN"), PromptProvider(cached=True), cast=self._resolve_root_domain, default="_",
             ),
             NGINX_HTTP_PORT=ConfigField.chain(
                 AliasProvider("HTTP_PORT"), PromptProvider(cached=True), cast=int, default=80,
             ),
-            NGINX_HTTPS_ENABLE=ConfigField.chain(
-                AliasProvider("HTTPS_ENABLE"), ConfirmProvider(cached=True), cast=bool, default=True,
+            NGINX_HTTPS_ENABLED=ConfigField.chain(
+                ConfirmProvider(cached=True), cast=bool, default=True,
             ),
             NGINX_HTTPS_PORT=ConfigField(cast=int, default=0, provider=LazyProvider(
-                lambda r: 443 if r.get("NGINX_HTTPS_ENABLE") else 0
+                lambda r: 443 if r.get("NGINX_HTTPS_ENABLED") else 0
             )),
             NGINX_DEFAULT_SCHEME=ConfigField(provider=LazyProvider(
-                lambda r: "https" if r.get("NGINX_HTTPS_ENABLE") else "http"
+                lambda r: "https" if r.get("NGINX_HTTPS_ENABLED") else "http"
             )),
             NGINX_DEFAULT_PORT=ConfigField(provider=LazyProvider(
-                lambda r: r.get("NGINX_HTTPS_PORT") if r.get("NGINX_HTTPS_ENABLE") else r.get("NGINX_HTTP_PORT")
+                lambda r: r.get("NGINX_HTTPS_PORT") if r.get("NGINX_HTTPS_ENABLED") else r.get("NGINX_HTTP_PORT")
             )),
             NGINX_INDEX_URL=ConfigField(provider=LazyProvider(
                 lambda r: self._get_default_index_url()
             )),
-            NGINX_WAF_ENABLE=ConfigField.chain(
-                AliasProvider("WAF_ENABLE"), LazyProvider(lambda r: self.containers["safeline"].enable),
+            NGINX_WAF_ENABLED=ConfigField.chain(
+                LazyProvider(lambda r: self.containers["safeline"].enable),
                 cast=bool,
             ),
             NGINX_WAF_PORT=ConfigField(cast=int, default=0, provider=LazyProvider(
-                lambda r: 8000 if r.get("NGINX_WAF_ENABLE") else 0
+                lambda r: 8000 if r.get("NGINX_WAF_ENABLED") else 0
             )),
-            NGINX_AUTH_ENABLE=ConfigField.chain(
-                AliasProvider("AUTH_ENABLE"), LazyProvider(lambda r: self.containers["authelia"].enable),
+            NGINX_AUTH_ENABLED=ConfigField.chain(
+                LazyProvider(lambda r: self.containers["authelia"].enable),
                 cast=bool,
             ),
             ACME_SERVER="letsencrypt",
@@ -179,14 +179,14 @@ class Container(BaseContainer):
         # permanently cache "" the first time this resolves while HTTPS
         # happens to be off, and never prompt again even after HTTPS is
         # enabled later.
-        if not r.get("NGINX_HTTPS_ENABLE"):
-            raise ConfigNotFoundError("NGINX_HTTPS_ENABLE is disabled")
+        if not r.get("NGINX_HTTPS_ENABLED"):
+            raise ConfigNotFoundError("NGINX_HTTPS_ENABLED is disabled")
         return choose("ACME_DNS_API", list(self.dnsapi.keys()))
 
     @cached_property
     def extra_fields(self) -> "dict[str, Any]":
         fields = {}
-        if self.get_config("NGINX_HTTPS_ENABLE"):
+        if self.get_config("NGINX_HTTPS_ENABLED"):
             dns_api = self.get_config("ACME_DNS_API")
             if dns_api not in self.dnsapi:
                 raise ContainerError(f"Not supported dns_api: {dns_api}")
@@ -219,13 +219,13 @@ class Container(BaseContainer):
 
     def _resolve_root_domain(self, domain: str) -> str:
         if (not isinstance(domain, str) or "." not in domain or not self._dns_name(domain)) and (
-                self.enable and self.get_config("NGINX_HTTPS_ENABLE", type=bool)):
+                self.enable and self.get_config("NGINX_HTTPS_ENABLED", type=bool)):
             raise ValueError("Configure NGINX_ROOT_DOMAIN with a DNS domain for HTTPS.")
         return domain
 
     @cached_property
     def acme_ssl_domains(self) -> "list[str]":
-        if not self.get_config("NGINX_HTTPS_ENABLE", type=bool):
+        if not self.get_config("NGINX_HTTPS_ENABLED", type=bool):
             return []
         domain = self.get_config("NGINX_ROOT_DOMAIN")
         result = [domain, f"*.{domain}"]
@@ -257,16 +257,16 @@ class Container(BaseContainer):
         import tempfile
         if context.target_services is not None and "nginx" not in context.target_services:
             return
-        https = self.get_config("NGINX_HTTPS_ENABLE", type=bool)
+        https = self.get_config("NGINX_HTTPS_ENABLED", type=bool)
         root = self.get_config("NGINX_ROOT_DOMAIN")
         domain = root if https else None
-        if not https and self.get_config("NGINX_WILDCARD_DOMAIN", type=bool):
+        if not https and self.get_config("NGINX_WILDCARD_DOMAIN_ENABLED", type=bool):
             if not isinstance(root, str) or root.lower() == "localhost" or not self._dns_name(root):
                 raise ContainerError("Wildcard domain is enabled; configure NGINX_ROOT_DOMAIN with a DNS domain.")
-        if self.get_config("NGINX_WAF_ENABLE") and not self.containers["safeline"].enable:
-            raise ContainerError("NGINX_WAF_ENABLE is true but safeline container is not enabled.")
-        if self.get_config("NGINX_AUTH_ENABLE") and not self.containers["authelia"].enable:
-            raise ContainerError("NGINX_AUTH_ENABLE is true but authelia container is not enabled.")
+        if self.get_config("NGINX_WAF_ENABLED") and not self.containers["safeline"].enable:
+            raise ContainerError("NGINX_WAF_ENABLED is true but safeline container is not enabled.")
+        if self.get_config("NGINX_AUTH_ENABLED") and not self.containers["authelia"].enable:
+            raise ContainerError("NGINX_AUTH_ENABLED is true but authelia container is not enabled.")
         required = set()
         for site in self.sites.values():
             if not site.enabled:
@@ -378,7 +378,8 @@ class Container(BaseContainer):
     def _render_site_template(self, container: "BaseContainer", source: "PathType",
                         site: "ResolvedSite | SimpleNamespace", business: "str | None" = None,
                         sites: "Sequence[ResolvedSite] | None" = None,
-                        route_auth: bool = False, template_vars: "Mapping[str, Any] | None" = None) -> str:
+                        route_level_auth: bool = False, template_vars: "Mapping[str, Any] | None" = None,
+                        has_waf_sites: "bool | None" = None, site_files: "Sequence[str]" = ()) -> str:
         """Render one location template with unambiguous local/nginx namespaces."""
         nginx = self
         source = Path(source).absolute()
@@ -401,8 +402,8 @@ class Container(BaseContainer):
         extra = {} if business is None else {"business": business}
         if sites is not None:
             extra["sites"] = sites
-        if route_auth:
-            extra["route_auth"] = True
+        if has_waf_sites is not None:
+            extra.update(has_waf_sites=has_waf_sites, site_files=site_files)
         variables = site.template_vars if template_vars is None else template_vars
         if not isinstance(variables, _TemplateVariables):
             variables = _TemplateVariables({
@@ -419,6 +420,7 @@ class Container(BaseContainer):
                     for name, suffix in (("nginx", "253"), ("tengine", "254"))
                 }),
                 template_vars=variables,
+                route_level_auth=route_level_auth,
                 **extra,
             )
         except TemplateError as exc:
@@ -452,7 +454,7 @@ class Container(BaseContainer):
         if not any(site.default_server for site in active):
             active.append(SimpleNamespace(
                 producer=self, var_name="default",
-                server_name='""', default_server=True, https=self.get_config("NGINX_HTTPS_ENABLE", type=bool),
+                server_name='""', default_server=True, https=self.get_config("NGINX_HTTPS_ENABLED", type=bool),
                 waf=False, auth=False, waf_bypass=(), auth_bypass=(), auth_headers={},
                 template_vars={},
                 template=self.get_source_path("templates", "index.conf"), proxy=None,
@@ -501,7 +503,7 @@ class Container(BaseContainer):
                         key, domain, port, " and ".join(owners[key])))
 
             template_vars = _TemplateVariables(template_vars, conflict)
-            route_auth = len(sites) > 1 and any(
+            route_level_auth = len(sites) > 1 and any(
                 (member.auth, member.auth_bypass) != (leader.auth, leader.auth_bypass)
                 for member in sites[1:])
             leader = next((site for site in sites if site.default_server), leader)
@@ -509,14 +511,14 @@ class Container(BaseContainer):
             for site, selected in zip(sites, selections):
                 source = site.template or self.get_source_path("templates", "default.conf")
                 business = self._render_site_template(
-                    site.producer, source, site, route_auth=route_auth,
+                    site.producer, source, site, route_level_auth=route_level_auth,
                     template_vars=template_vars.select(selected))
                 if len(sites) > 1:
                     business = "# site {}\n{}".format(site.producer.name, business)
                 routes.append(business)
             rendered.append(self._render_site_template(
                 leader.producer, self.get_source_path("templates", "server.conf"),
-                leader, business="\n".join(routes), sites=sites, route_auth=route_auth,
+                leader, business="\n".join(routes), sites=sites, route_level_auth=route_level_auth,
                 template_vars=template_vars))
         waf_ports = {site.producer.get_config("NGINX_WAF_PORT") for site in active if site.waf}
         for port in sorted(waf_ports - defaults.keys()):
@@ -530,7 +532,7 @@ class Container(BaseContainer):
         from filelock import FileLock
         from linktools.cntr.artifacts import atomic_write_text_if_changed
 
-        if self.get_config("NGINX_HTTPS_ENABLE", type=bool):
+        if self.get_config("NGINX_HTTPS_ENABLED", type=bool):
             for name in ("certs", "acme", "acme-secrets"):
                 self.get_app_path(name).mkdir(parents=True, exist_ok=True)
             self.runtime.chmod(self.get_app_path("acme-secrets"), 0o700)
@@ -558,9 +560,10 @@ class Container(BaseContainer):
     def config_path(self) -> "Path":
         from types import SimpleNamespace
 
-        files, waf = self._rendered_site_files
+        files, has_waf_sites = self._rendered_site_files
         result = dict(files)
-        root_site = SimpleNamespace(template_vars={"waf": waf, "site_files": tuple(files)})
+        root_site = SimpleNamespace(template_vars={})
         result["nginx.conf"] = self._render_site_template(
-            self, self.get_source_path("templates", "nginx.conf"), root_site)
+            self, self.get_source_path("templates", "nginx.conf"), root_site,
+            has_waf_sites=has_waf_sites, site_files=tuple(files))
         return self.prepare_files(result)

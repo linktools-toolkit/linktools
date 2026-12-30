@@ -64,8 +64,8 @@ def test_config_values_site_uses_producer_config_without_binding_the_declaration
 def test_config_values_disabled_site_short_circuits_all_other_fields(installed: tuple, domain: object) -> None:
     unused = ConfigLazy(fail)
     declaration = Nginx.site(domain, proxy=unused, template=unused, default_server=unused,
-                             https=unused, auth=unused, waf=unused, cert_domains=unused,
-                             auth_headers=unused, auth_bypass=unused, waf_bypass=unused,
+                             https=unused, auth=Nginx.Auth(enabled=unused, headers=unused, bypass=unused),
+                             waf=Nginx.Waf(enabled=unused, bypass=unused), cert_domains=unused,
                              template_vars={"unused": unused})
     site = make_site(make_config(DOMAIN=""), declaration, installed)
     assert site.resolve() is site
@@ -78,9 +78,8 @@ def test_config_values_disabled_site_short_circuits_all_other_fields(installed: 
 def test_config_values_disabled_auth_waf_do_not_read_globals_or_fields() -> None:
     config = make_config(ENABLE=False)
     declaration = Nginx.site("app.test", proxy="http://app", https=False,
-                             auth=ConfigRef("ENABLE"), waf=ConfigRef("ENABLE"),
-                             auth_headers=ConfigLazy(fail), auth_bypass=ConfigLazy(fail),
-                             waf_bypass=ConfigLazy(fail))
+                             auth=Nginx.Auth(enabled=ConfigRef("ENABLE"), headers=ConfigLazy(fail), bypass=ConfigLazy(fail)),
+                             waf=Nginx.Waf(enabled=ConfigRef("ENABLE"), bypass=ConfigLazy(fail)))
     site = make_site(config, declaration)
     assert site.resolve() is site
     assert site.auth is site.waf is False
@@ -89,12 +88,13 @@ def test_config_values_disabled_auth_waf_do_not_read_globals_or_fields() -> None
 
 def test_config_values_site_mapping_and_sequence_normalize_before_validation() -> None:
     config = make_config(ENABLE=True, TOKEN="token", BYPASS=r"^/public/",
-                         NGINX_HTTPS_ENABLE=True, NGINX_AUTH_ENABLE=True)
+                         NGINX_HTTPS_ENABLED=True, NGINX_AUTH_ENABLED=True)
     declaration = Nginx.site("app.test", proxy=ConfigRef("OPTIONAL", default=None),
                              template=ConfigLazy(lambda c: "/tmp/app.conf"),
-                             https=ConfigRef("ENABLE"), auth=ConfigRef("ENABLE"), waf=False,
-                             auth_headers=UserDict({"Authorization": ConfigFormat("Bearer {token}", token=ConfigRef("TOKEN"))}),
-                             auth_bypass=(ConfigRef("BYPASS"),))
+                             https=ConfigRef("ENABLE"), waf=False,
+                             auth=Nginx.Auth(enabled=ConfigRef("ENABLE"),
+                                             headers=UserDict({"Authorization": ConfigFormat("Bearer {token}", token=ConfigRef("TOKEN"))}),
+                                             bypass=(ConfigRef("BYPASS"),)))
     site = make_site(config, declaration, ("nginx", "authelia"))
     assert site.resolve() is site
     assert dict(site.auth_headers) == {"Authorization": "Bearer token"}

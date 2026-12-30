@@ -12,6 +12,24 @@ if TYPE_CHECKING:
     from .container import ContainerManager
 
 
+# The migration moves values only; old names never participate in resolution.
+CONFIG_KEY_RENAMES = {
+    "NGINX_WILDCARD_DOMAIN": "NGINX_WILDCARD_DOMAIN_ENABLED",
+    "NGINX_HTTPS_ENABLE": "NGINX_HTTPS_ENABLED",
+    "NGINX_WAF_ENABLE": "NGINX_WAF_ENABLED",
+    "NGINX_AUTH_ENABLE": "NGINX_AUTH_ENABLED",
+    "AUTHELIA_ADMIN_AUTH_ENABLE": "AUTHELIA_ADMIN_AUTH_ENABLED",
+    "SAFELINE_AUTH_ENABLE": "SAFELINE_AUTH_ENABLED",
+    "PORTAINER_AUTH_ENABLE": "PORTAINER_AUTH_ENABLED",
+    "FLARE_AUTH_ENABLE": "FLARE_AUTH_ENABLED",
+    "FLARE_LOGIN_ENABLE": "FLARE_LOGIN_ENABLED",
+    "WILDCARD_DOMAIN": "NGINX_WILDCARD_DOMAIN_ENABLED",
+    "HTTPS_ENABLE": "NGINX_HTTPS_ENABLED",
+    "WAF_ENABLE": "NGINX_WAF_ENABLED",
+    "AUTH_ENABLE": "NGINX_AUTH_ENABLED",
+}
+
+
 def migrate_legacy_settings(manager: "ContainerManager", new_store: "ConfigStore") -> "ConfigStore":
     if Config.is_read_only_resolution():
         return new_store
