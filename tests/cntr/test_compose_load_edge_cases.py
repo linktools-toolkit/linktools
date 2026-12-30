@@ -141,3 +141,40 @@ def test_non_mapping_compose_root_raises_container_error(fresh_manager, tmp_path
     container = _make_container(fresh_manager, tmp_path, "- just\n- a\n- list\n")
     with pytest.raises(ContainerError):
         container.docker_compose
+
+
+@pytest.mark.parametrize("restart", [None, 'restart: "no"', "restart: null"])
+@pytest.mark.parametrize("logging", [None, "logging: {driver: none}", "logging: null"])
+def test_compose_only_resolves_omitted_service_defaults(fresh_manager, tmp_path, monkeypatch,
+                                                       restart: "str | None", logging: "str | None") -> None:
+    lines = ["services:", "  app:", "    image: nginx"]
+    lines.extend("    " + value for value in (restart, logging) if value is not None)
+    container = _make_container(fresh_manager, tmp_path, "\n".join(lines))
+    defaults = {
+        "SERVICE_RESTART_POLICY": "always",
+        "SERVICE_LOG_DRIVER": "json-file",
+        "SERVICE_LOG_MAX_SIZE": "10m",
+    }
+    calls = []
+    get_config = container.get_config
+
+    def resolve(key, *args, **kwargs):
+        if key in defaults:
+            calls.append(key)
+            return defaults[key]
+        return get_config(key, *args, **kwargs)
+
+    monkeypatch.setattr(container, "get_config", resolve)
+    service = container.docker_compose["services"]["app"]
+    expected = []
+    if restart is None:
+        expected.append("SERVICE_RESTART_POLICY")
+        assert service["restart"] == "always"
+    else:
+        assert service["restart"] == ("no" if restart == 'restart: "no"' else None)
+    if logging is None:
+        expected.extend(["SERVICE_LOG_DRIVER", "SERVICE_LOG_MAX_SIZE"])
+        assert service["logging"] == {"driver": "json-file", "options": {"max-size": "10m"}}
+    else:
+        assert service["logging"] == ({"driver": "none"} if logging == "logging: {driver: none}" else None)
+    assert calls == expected

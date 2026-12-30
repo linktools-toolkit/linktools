@@ -44,13 +44,15 @@ def load_docker_compose(container: "BaseContainer") -> "dict[str, Any] | None":
                 if not isinstance(service, dict):
                     continue
                 service.setdefault("container_name", f"{container.project_name}-{name}")
-                service.setdefault("restart", container.get_config("SERVICE_RESTART_POLICY"))
-                service.setdefault("logging", {
-                    "driver": container.get_config("SERVICE_LOG_DRIVER"),
-                    "options": {
-                        "max-size": container.get_config("SERVICE_LOG_MAX_SIZE"),
+                if "restart" not in service:
+                    service["restart"] = container.get_config("SERVICE_RESTART_POLICY")
+                if "logging" not in service:
+                    service["logging"] = {
+                        "driver": container.get_config("SERVICE_LOG_DRIVER"),
+                        "options": {
+                            "max-size": container.get_config("SERVICE_LOG_MAX_SIZE"),
+                        },
                     }
-                })
                 network_mode = service.get("network_mode")
                 if not (isinstance(network_mode, str) and (
                     network_mode.startswith("container:")
