@@ -22,7 +22,7 @@ class Nginx(Integration):
     class Auth:
         """Site authentication policy; a None enabled value inherits the global switch."""
 
-        enabled: "bool | ConfigValue | None" = True
+        enabled: "bool | ConfigValue | None" = None
         bypass: "Sequence[str | ConfigValue] | ConfigValue" = ()
         headers: "Mapping[str, str | ConfigValue] | ConfigValue | None" = None
 
@@ -30,7 +30,7 @@ class Nginx(Integration):
     class Waf:
         """Site WAF policy; a None enabled value inherits the global switch."""
 
-        enabled: "bool | ConfigValue | None" = True
+        enabled: "bool | ConfigValue | None" = None
         bypass: "Sequence[str | ConfigValue] | ConfigValue" = ()
 
     @classmethod

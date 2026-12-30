@@ -360,5 +360,5 @@ The canonical boolean keys are `NGINX_HTTPS_ENABLED`, `NGINX_AUTH_ENABLED`,
 Old names are not runtime aliases. Service declarations retain
 `auth=True/False/None` and `waf=True/False/None`; for additional policy
 parameters use `Nginx.Auth(enabled=..., bypass=..., headers=...)` or
-`Nginx.Waf(enabled=..., bypass=...)`. None inherits the global switch.
+`Nginx.Waf(enabled=..., bypass=...)`. The policy objects default to inheritance (None); only explicitly request True/False when needed.
 Existing native application environment variable names are unaffected.

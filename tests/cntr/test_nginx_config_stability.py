@@ -16,7 +16,7 @@ def test_auth_header_mapping_order_preserves_rendered_files_and_path(tmp_path):
         producer = manager.containers["portainer"]
         producer.__dict__["integrations"] = endpoint(
             producer, domain="app.example.test", proxy="http://app:8080", https=True,
-            auth=Nginx.Auth(headers=dict(reversed(headers) if reverse else headers)))
+            auth=Nginx.Auth(enabled=True, headers=dict(reversed(headers) if reverse else headers)))
         nginx = manager.containers["nginx"]
         results.append((nginx.config_path.name, nginx._rendered_site_files))
         assert list(nginx.validated_auth_headers(dict(headers))) == ["X-A-Credential", "X-Z-Credential"]

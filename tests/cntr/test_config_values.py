@@ -383,3 +383,14 @@ def test_builtin_port_fields_own_reference_cast_and_default(
         config.set(key, raw)
         assert type(config.resolve(ConfigRef(key))) is int
         assert config.resolve(concise) == config.resolve(explicit)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_policy_objects_inherit_global_switch_without_explicit_enabled(enabled: bool) -> None:
+    config = make_config(NGINX_HTTPS_ENABLED=True, NGINX_AUTH_ENABLED=enabled, NGINX_WAF_ENABLED=enabled)
+    declaration = Nginx.site("app.test", proxy="http://app",
+                             auth=Nginx.Auth(bypass=("/auth",)), waf=Nginx.Waf(bypass=("/waf",)))
+    site = make_site(config, declaration, ("nginx", "authelia", "safeline"))
+    assert site.auth is site.waf is enabled
+    assert site.auth_bypass == (("/auth",) if enabled else ())
+    assert site.waf_bypass == (("/waf",) if enabled else ())

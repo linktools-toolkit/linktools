@@ -272,9 +272,9 @@ def test_shared_hostname_routes_merge_with_independent_auth_maps(fresh_manager, 
     api_template.write_text("location /api { return 204; }")
     web_template.write_text("location /web { return 204; }")
     api = generation_site(nginx, "api", template=api_template, https=True,
-                          auth=Nginx.Auth(bypass=(r"^/public/",)))
+                          auth=Nginx.Auth(enabled=True, bypass=(r"^/public/",)))
     web = generation_site(nginx, "web", template=web_template, https=True,
-                          auth=Nginx.Auth(bypass=(r"^/public/",)))
+                          auth=Nginx.Auth(enabled=True, bypass=(r"^/public/",)))
     nginx.__dict__["sites"] = {site._declaration: site for site in (api, web)}
     files = prepared_config(nginx)
     servers = [value for name, value in files.items() if name.startswith("sites/")]
@@ -304,7 +304,7 @@ def test_shared_hostname_preserves_independent_auth_and_bypass(fresh_manager, tm
     public = generation_site(nginx, "public", template=public_template, https=True, auth=False)
     protected = generation_site(
         nginx, "protected", template=protected_template, https=True,
-        auth=Nginx.Auth(bypass=(r"^/admin/free",)))
+        auth=Nginx.Auth(enabled=True, bypass=(r"^/admin/free",)))
     nginx.__dict__["sites"] = {site._declaration: site for site in (public, protected)}
     files = prepared_config(nginx)
     shared = files["sites/generated.conf"]
@@ -346,8 +346,8 @@ def test_shared_hostname_accepts_equivalent_quoted_native_auth(fresh_manager, tm
 
 def test_shared_hostname_rejects_incompatible_waf_policies(fresh_manager):
     nginx = fresh_manager.containers["nginx"]
-    api = generation_site(nginx, "api", waf=Nginx.Waf(bypass=(r"^/api/public/",)))
-    web = generation_site(nginx, "web", waf=Nginx.Waf(bypass=(r"^/web/public/",)))
+    api = generation_site(nginx, "api", waf=Nginx.Waf(enabled=True, bypass=(r"^/api/public/",)))
+    web = generation_site(nginx, "web", waf=Nginx.Waf(enabled=True, bypass=(r"^/web/public/",)))
     nginx.__dict__["sites"] = {site._declaration: site for site in (api, web)}
     with pytest.raises(ContainerError, match="Incompatible nginx routing policies"):
         prepared_config(nginx)

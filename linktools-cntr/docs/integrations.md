@@ -19,7 +19,7 @@ def integrations(self) -> "Integrations":
         Nginx.site(
             ConfigRef("APP_DOMAIN"),
             proxy="http://app:8080",
-            auth=Nginx.Auth(enabled=None, bypass=(r"^/public/",)),
+            auth=Nginx.Auth(bypass=(r"^/public/",)),
         ),
         Flare.public("App", "apps", "Application", load_nginx_url(ResolvedSite.find(self))),
         Flare.container(

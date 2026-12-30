@@ -66,7 +66,7 @@ class Container(BaseContainer):
             domain=ConfigRef("AUTHELIA_DOMAIN"),
             https=True,
             template=self.get_source_path("templates", "nginx.conf"),
-            waf=Nginx.Waf(enabled=None, bypass=(r"^/api/", r"^/\.well-known/", r"^/jwks\.json$")),
+            waf=Nginx.Waf(bypass=(r"^/api/", r"^/\.well-known/", r"^/jwks\.json$")),
             auth=Nginx.Auth(
                 enabled=ConfigLazy(lambda config: None if config.get("AUTHELIA_ADMIN_AUTH_ENABLED") else False),
                 bypass=(r"\.(css|js)$",),
