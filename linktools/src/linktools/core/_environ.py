@@ -461,10 +461,18 @@ class BaseEnviron(abc.ABC):
         )
         sources = [environment, RuntimeOverrideSource(), PersistentSource(self._config_store, namespace)]
         if profile_defaults:
-            profile_values = {key[len(env_prefix):]: value for key, value in profile.get("env", {}).items()
-                              if key.startswith(env_prefix)}
-            profile_values.update(profile.get("config", {}))
-            sources.append(FileSource(profile_values, name="profile"))
+            from ._profile import ProjectProfile
+
+            def values_from_profile(selected: "ProjectProfile") -> dict:
+                values = {key[len(env_prefix):]: value for key, value in selected.get("env", {}).items()
+                          if key.startswith(env_prefix)}
+                values.update(selected.get("config", {}))
+                return values
+
+            sources.append(FileSource(
+                values_from_profile(profile), name="profile",
+                reload_fn=lambda: (values_from_profile(ProjectProfile.for_root(global_=True)), None),
+            ))
         sources.extend([DictSource(self.global_config, name="global-config"), DefaultSource(schema)])
         return NewConfig(self, schema, sources=sources)
 

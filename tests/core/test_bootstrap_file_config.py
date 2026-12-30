@@ -163,3 +163,20 @@ def test_main_config_keeps_profile_precedence(monkeypatch, tmp_path):
     env = _make_environ(monkeypatch, storage=tmp_path / "storage")
     monkeypatch.setenv("LINKTOOLS_PROFILE_KEY", "invocation")
     assert env.get_config("PROFILE_KEY") == "profile"
+
+
+
+def test_profile_default_source_reloads_explicitly(monkeypatch, tmp_path):
+    path = tmp_path / "cwd" / ".linktools.json"
+    _write(path, {"config": {"PROFILE_KEY": "initial"}})
+    env = _make_environ(monkeypatch, storage=tmp_path / "storage")
+    config = env.build_config("container", "", profile_defaults=True)
+    assert config.get("PROFILE_KEY") == "initial"
+    _write(path, {"config": {"PROFILE_KEY": "changed"}})
+    assert config.get("PROFILE_KEY") == "initial"
+    config.reload()
+    assert config.get("PROFILE_KEY") == "changed"
+    config.persist("PROFILE_KEY", "persisted")
+    _write(path, {"config": {"PROFILE_KEY": "later"}})
+    config.reload()
+    assert config.get("PROFILE_KEY") == "persisted"

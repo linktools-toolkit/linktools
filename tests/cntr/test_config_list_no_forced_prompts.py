@@ -59,8 +59,31 @@ def test_config_list_does_not_resolve_lazy_or_dns_provider(monkeypatch, fresh_ma
     calls = []
     nginx = fresh_manager.containers["nginx"]
     nginx.__dict__["fields"] = dict(nginx.fields, UNUSED_LAZY=ConfigField(provider=LazyProvider(lambda r: calls.append(True))))
+    fresh_manager.config.unset("ACME_DNS_API")
+    fresh_manager.config.remove("ACME_DNS_API")
+    def fail_dns(*args):
+        raise AssertionError("list selected DNS provider")
+    monkeypatch.setattr(nginx, "_prompt_acme_dns_api", fail_dns)
     fresh_manager.config.persist("UNUSED_DNS_PLACEHOLDER", "value")
     monkeypatch.setattr(cntr_shared, "manager", fresh_manager)
     ConfigCommand().on_command_list(names=[], show_secret=True)
     assert calls == []
     assert "UNUSED_DNS_PLACEHOLDER=value" in capsys.readouterr().out
+
+
+def test_builtin_secret_metadata_does_not_generate_credentials(monkeypatch, fresh_manager):
+    from linktools import utils
+
+    def fail(*args, **kwargs):
+        raise AssertionError("metadata generated credentials")
+
+    monkeypatch.setattr(utils, "random_string", fail)
+    for name, keys in {
+        "lldap": ("LLDAP_ADMIN_PASSWORD",),
+        "authelia": ("AUTHELIA_LDAP_PASSWORD", "AUTHELIA_OIDC_CLIENT_SECRET"),
+        "safeline": ("SAFELINE_POSTGRES_PASSWORD", "SAFELINE_API_TOKEN"),
+        "flare": ("FLARE_PASSWORD",),
+    }.items():
+        container = fresh_manager.containers[name]
+        container.__dict__.pop("fields", None)
+        assert all(container.fields[key].secret for key in keys)

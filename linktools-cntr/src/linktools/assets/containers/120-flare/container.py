@@ -39,7 +39,7 @@ class Container(BaseContainer):
             ),
             FLARE_PASSWORD=ConfigField.chain(
                 LazyProvider(lambda r: self._prompt_flare_password(r), cached=True),
-                default="",
+                default="", secret=True,
             ),
         )
 
@@ -56,7 +56,7 @@ class Container(BaseContainer):
     def _prompt_flare_password(self, r):
         if not r.get("FLARE_LOGIN_ENABLED"):
             raise ConfigNotFoundError("FLARE_LOGIN_ENABLED is disabled")
-        return prompt("FLARE_PASSWORD")
+        return prompt("FLARE_PASSWORD", password=True)
 
     @cached_property
     def integrations(self) -> "Integrations":

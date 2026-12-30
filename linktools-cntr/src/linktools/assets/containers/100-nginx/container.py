@@ -14,7 +14,7 @@ from jinja2 import Environment, FileSystemLoader, PrefixLoader, StrictUndefined,
 from linktools import utils
 from linktools.cntr import BaseContainer, ContainerError
 from linktools.cntr.container import ContainerTemplateError
-from linktools.core import Config, ConfigValue, ConfigField, PromptProvider, LazyProvider, AliasProvider, ConfirmProvider
+from linktools.core import Config, ConfigValue, ConfigField, PromptProvider, LazyProvider, ConfirmProvider
 from linktools.decorator import cached_property
 from linktools.errors import ConfigNotFoundError
 from linktools.rich import choose
@@ -133,10 +133,10 @@ class Container(BaseContainer):
             NGINX_TAG="stable-alpine",
             NGINX_WILDCARD_DOMAIN_ENABLED=ConfigField(cast=bool, default=False),
             NGINX_ROOT_DOMAIN=ConfigField.chain(
-                AliasProvider("ROOT_DOMAIN"), PromptProvider(cached=True), cast=self._resolve_root_domain, default="_",
+                PromptProvider(cached=True), cast=self._resolve_root_domain, default="_",
             ),
             NGINX_HTTP_PORT=ConfigField.chain(
-                AliasProvider("HTTP_PORT"), PromptProvider(cached=True), cast=int, default=80,
+                PromptProvider(cached=True), cast=int, default=80,
             ),
             NGINX_HTTPS_ENABLED=ConfigField.chain(
                 ConfirmProvider(cached=True), cast=bool, default=True,

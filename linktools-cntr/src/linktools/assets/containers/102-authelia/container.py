@@ -47,14 +47,14 @@ class Container(BaseContainer):
                 lambda r: f"http://{r.get('AUTHELIA_LDAP_HOST')}:{r.get('AUTHELIA_LDAP_WEB_PORT')}")),
             AUTHELIA_LDAP_USER="admin",
             AUTHELIA_LDAP_PASSWORD=ConfigField.chain(
-                AliasProvider("LLDAP_ADMIN_PASSWORD"), PromptProvider(cached=True),
+                AliasProvider("LLDAP_ADMIN_PASSWORD"), PromptProvider(password=True, cached=True), secret=True,
             ),
             AUTHELIA_LDAP_BASE_DN=ConfigField.chain(
                 AliasProvider("LLDAP_BASE_DN"), default="dc=example,dc=org",
             ),
             AUTHELIA_MIN_AUTH_LEVEL=ConfigField(cast=int, default=2),
             AUTHELIA_OIDC_CLIENT_SECRET=ConfigField(
-                provider=LazyProvider(lambda r: utils.random_string(20), cached=True),
+                secret=True, provider=LazyProvider(lambda r: utils.random_string(20), cached=True),
             ),
             AUTHELIA_ADMIN_AUTH_ENABLED=ConfigField(cast=bool, default=True),
         )

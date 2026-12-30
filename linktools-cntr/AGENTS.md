@@ -17,6 +17,7 @@ Package instructions for `linktools-cntr`. Repository-wide rules in [../AGENTS.m
 
 Project-profile values layer user `~/.linktools/linktools.json` and local `<root>/.linktools.json` through the core resolver.
 
+- Configuration metadata (`fields` and `extra_fields`) is pure declaration, never a prompt, shell query, secret generation or provider selection. Register optional metadata without consuming it; resolve only required values at the owning operation. Inspect configuration without forcing unresolved providers. Use one canonical field definition and mark credential fields sensitive.
 - Integration declarations are command-local, lazy and side-effect free.
   Declarations never use mapping keys or string IDs. Read resolved nginx sites
   through the shared snapshot and reference original objects in lazy URLs;
