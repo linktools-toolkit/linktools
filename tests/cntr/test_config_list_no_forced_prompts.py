@@ -51,3 +51,16 @@ def test_config_list_still_shows_persisted_manager_fields(monkeypatch, fresh_man
     config_command.on_command_list(names=[], show_secret=True)
     out = capsys.readouterr().out
     assert "DOCKER_DOWNLOAD_PATH=/srv/downloads" in out
+
+
+def test_config_list_does_not_resolve_lazy_or_dns_provider(monkeypatch, fresh_manager, capsys):
+    from linktools.core import ConfigField, LazyProvider
+
+    calls = []
+    nginx = fresh_manager.containers["nginx"]
+    nginx.__dict__["fields"] = dict(nginx.fields, UNUSED_LAZY=ConfigField(provider=LazyProvider(lambda r: calls.append(True))))
+    fresh_manager.config.persist("UNUSED_DNS_PLACEHOLDER", "value")
+    monkeypatch.setattr(cntr_shared, "manager", fresh_manager)
+    ConfigCommand().on_command_list(names=[], show_secret=True)
+    assert calls == []
+    assert "UNUSED_DNS_PLACEHOLDER=value" in capsys.readouterr().out

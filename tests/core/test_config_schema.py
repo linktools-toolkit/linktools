@@ -355,3 +355,18 @@ def test_require_present_returns_value():
 def test_environ_debug_is_bool():
     from linktools.core import environ
     assert isinstance(environ.debug, bool)
+
+
+def test_peek_and_explain_do_not_invoke_unconfigured_provider():
+    config = _config()
+    calls = []
+    config.update_defaults(OPTION=ConfigField(provider=LazyProvider(lambda r: calls.append(True) or "value")))
+    with pytest.raises(ConfigNotFoundError):
+        config.peek("OPTION")
+    info = config.explain("OPTION")
+    assert info["unknown"] is False and info["found"] is False
+    assert calls == []
+    config.set("OPTION", "configured")
+    assert config.peek("OPTION") == "configured"
+    assert config.explain("OPTION")["resolved_value"] == "configured"
+    assert calls == []

@@ -340,12 +340,12 @@ class BaseContainer(metaclass=AbstractMetaClass):
     def register_fields(self) -> None:
         """Register this container's own ``fields`` onto its Config."""
         for key, spec in self.fields.items():
-            self.config.define(ConfigField.coerce(key, spec))
+            self.manager.register_config_field("container:" + self.name, ConfigField.coerce(key, spec))
 
     def register_dynamic_config_field(self, field: "ConfigField") -> str:
         """Register a single ad-hoc ``ConfigField`` this container defines
         at call time (``get_config(ConfigField(...))``)."""
-        self.config.define(field)
+        self.manager.register_config_field("container:" + self.name, field)
         return field.name
 
     def _resolve_config_key(self, key: "ConfigKeyType") -> str:

@@ -11,6 +11,7 @@ from linktools import utils
 from linktools.system import get_gid, get_lan_ip, get_machine, get_system, get_uid, get_user
 from linktools.core import AliasProvider, ConfigField, LazyProvider, PromptProvider
 from linktools.decorator import cached_property
+from linktools.errors import ConfigNotFoundError
 
 from .container import BaseContainer, ContainerError, NoContainerInstalledError
 from .ext import Integration
@@ -45,7 +46,9 @@ class ContainerManager:
         self.logger = environ.get_logger("container")
 
         self.config = self.environ.build_config("container", "")
-        self.config.update_defaults(**self.fields)
+        self._config_field_owners = {}
+        for key, spec in self.fields.items():
+            self.register_config_field("manager", ConfigField.coerce(key, spec))
 
         # Discovery errors are retained for diagnostics such as Doctor.
         self.container_load_errors: "list[ContainerLoadError]" = []
@@ -301,6 +304,17 @@ class ContainerManager:
                 if declaration.consumer == consumer_name:
                     yield self.containers[producer_name], declaration
 
+    def register_config_field(self, owner: str, field: ConfigField) -> None:
+        previous_owner = self._config_field_owners.get(field.name)
+        previous = self.config.schema.get(field.name)
+        if previous_owner is not None and previous_owner != owner:
+            if vars(previous) != vars(field):
+                raise ContainerError("Conflicting config field %s declared by %s and %s" %
+                                     (field.name, previous_owner, owner))
+            return
+        self.config.define(field)
+        self._config_field_owners[field.name] = owner
+
     def load_installed_config_metadata(self) -> "list[BaseContainer]":
         """Load installed containers and register their own config fields,
         without preparing operation inputs or touching
@@ -312,7 +326,13 @@ class ContainerManager:
         ``prepare_installed_containers`` for the variant that rejects an empty installed project.
         """
         from ._migrate import CONFIG_KEY_RENAMES
-        legacy = sorted(set(self.config.keys()).intersection(CONFIG_KEY_RENAMES))
+        legacy = []
+        for key in CONFIG_KEY_RENAMES:
+            try:
+                self.config.peek(key)
+            except ConfigNotFoundError:
+                continue
+            legacy.append(key)
         if legacy:
             raise ContainerError(
                 "Renamed configuration keys: %s. Run ct-cntr config migrate for persisted keys "

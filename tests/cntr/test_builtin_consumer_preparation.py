@@ -64,7 +64,7 @@ def test_nginx_consumer_renders_without_dns_credentials_or_account_preparation(m
     monkeypatch.setattr(container, "get_config", _unexpected)
     rendered = []
     monkeypatch.setattr(container, "_render_site_template",
-                        lambda owner, path, site: rendered.append(site.template_vars) or "nginx configuration")
+                        lambda owner, path, site, **kwargs: rendered.append(kwargs) or "nginx configuration")
     from dataclasses import replace
     state = _state(REVISION, REVISION, oneoff_revisions=(OLD_REVISION,))
     stopped = replace(_state(OLD_REVISION).services[0], state="exited")
@@ -73,7 +73,7 @@ def test_nginx_consumer_renders_without_dns_credentials_or_account_preparation(m
 
     assert container.config_path == Path("/generated") / REVISION
 
-    assert rendered == [{"waf": True, "site_files": ("sites/generated.conf",)}]
+    assert rendered == [{"has_waf_sites": True, "site_files": ("sites/generated.conf",)}]
     assert written == [(container, {"sites/generated.conf": "site configuration",
                                     "nginx.conf": "nginx configuration"}, {})]
     assert context.target_containers == []
@@ -100,13 +100,13 @@ def test_nginx_consumer_checks_compatible_certificates_without_reading_dns_secre
 
 def test_nginx_explicit_selection_keeps_dns_and_account_preparation(tmp_path, monkeypatch):
     container = _container("100-nginx", monkeypatch)
-    container.__dict__.update(extra_fields={"DNS_TOKEN": "DNS_TOKEN"},
+    container.__dict__.update(dnsapi={"test": {"env": {"DNS_TOKEN": {}}}}, dns_fields={"DNS_TOKEN": "DNS_TOKEN"},
                               _rendered_site_files=({}, False))
     monkeypatch.setattr(container, "get_app_path", lambda *parts: tmp_path.joinpath(*parts))
     monkeypatch.setattr(container, "get_config", lambda key, **kwargs: {
-        "NGINX_HTTPS_ENABLED": True, "DNS_TOKEN": "test-token",
+        "NGINX_HTTPS_ENABLED": True, "ACME_DNS_API": "test", "DNS_TOKEN": "test-token",
     }[key])
-    monkeypatch.setattr(container, "_render_site_template", lambda *args: "nginx configuration")
+    monkeypatch.setattr(container, "_render_site_template", lambda *args, **kwargs: "nginx configuration")
     permissions = []
     container.runtime.chmod = lambda *args: permissions.append(args)
     account = tmp_path / "certs" / "live" / "acme"
@@ -255,7 +255,7 @@ def test_builtin_config_path_is_fixed_for_the_integration_snapshot(monkeypatch, 
     monkeypatch.setattr(container, "get_config", lambda *args, **kwargs: "configured value")
     if name == "100-nginx":
         container.__dict__["_rendered_site_files"] = ({}, False)
-        monkeypatch.setattr(container, "_render_site_template", lambda *args: "nginx configuration")
+        monkeypatch.setattr(container, "_render_site_template", lambda *args, **kwargs: "nginx configuration")
     elif name == "120-flare":
         monkeypatch.setattr(container, "_navigation_files", lambda: {"apps.yml": "links: []"})
     else:
@@ -406,7 +406,7 @@ def test_builtin_config_path_defers_materialization_to_start_hook(tmp_path, monk
     container.runtime.chmod = lambda path, mode: path.chmod(mode)
     if name == "100-nginx":
         container.__dict__["_rendered_site_files"] = ({"sites/generated.conf": "site configuration"}, False)
-        monkeypatch.setattr(container, "_render_site_template", lambda *args: "nginx configuration")
+        monkeypatch.setattr(container, "_render_site_template", lambda *args, **kwargs: "nginx configuration")
         expected = {"sites/generated.conf": "site configuration", "nginx.conf": "nginx configuration"}
     elif name == "120-flare":
         expected = {"apps.yml": "links: []\n", "bookmarks.yml": "categories: []\nlinks: []\n"}

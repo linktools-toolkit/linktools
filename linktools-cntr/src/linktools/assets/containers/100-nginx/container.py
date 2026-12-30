@@ -14,7 +14,7 @@ from jinja2 import Environment, FileSystemLoader, PrefixLoader, StrictUndefined,
 from linktools import utils
 from linktools.cntr import BaseContainer, ContainerError
 from linktools.cntr.container import ContainerTemplateError
-from linktools.core import ConfigValue, ConfigField, PromptProvider, LazyProvider, AliasProvider, ConfirmProvider
+from linktools.core import Config, ConfigValue, ConfigField, PromptProvider, LazyProvider, AliasProvider, ConfirmProvider
 from linktools.decorator import cached_property
 from linktools.errors import ConfigNotFoundError
 from linktools.rich import choose
@@ -170,6 +170,7 @@ class Container(BaseContainer):
                 LazyProvider(lambda r: self._prompt_acme_dns_api(r), cached=True),
                 cast=str, default="",
             ),
+            **self.dns_fields,
         )
 
     def _prompt_acme_dns_api(self, r):
@@ -184,28 +185,30 @@ class Container(BaseContainer):
         return choose("ACME_DNS_API", list(self.dnsapi.keys()))
 
     @cached_property
-    def extra_fields(self) -> "dict[str, Any]":
+    def dns_fields(self) -> "dict[str, Any]":
+        # Vendor metadata is static and must not select a provider or resolve credentials.
         fields = {}
-        if self.get_config("NGINX_HTTPS_ENABLED"):
-            dns_api = self.get_config("ACME_DNS_API")
-            if dns_api not in self.dnsapi:
-                raise ContainerError(f"Not supported dns_api: {dns_api}")
-            env_vars = self.dnsapi.get(dns_api).get("env", {})
-            for env_var, meta in env_vars.items():
-                fields[env_var] = ConfigField.chain(
-                    PromptProvider(cached=True, allow_empty=not meta.get("required", True)),
-                    name=env_var, secret=True,
-                    default=MISSING if meta.get("required", True) else "",
+        for provider in self.dnsapi.values():
+            for key, meta in provider.get("env", {}).items():
+                required = meta.get("required", True)
+                fields[key] = ConfigField.chain(
+                    PromptProvider(cached=True, allow_empty=not required),
+                    name=key, secret=True, default=MISSING if required else "",
                 )
         return fields
 
-    @cached_property
+    @property
     def acme_dns_environment(self) -> str:
+        if not self.get_config("NGINX_HTTPS_ENABLED"):
+            return ""
+        dns_api = self.get_config("ACME_DNS_API")
+        if dns_api not in self.dnsapi:
+            raise ContainerError(f"Not supported dns_api: {dns_api}")
         values = []
-        for key, field in sorted(self.extra_fields.items()):
+        for key in sorted(self.dnsapi[dns_api].get("env", {})):
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
                 raise ContainerError("Invalid DNS environment variable name: " + key)
-            value = str(self.get_config(field))
+            value = str(self.get_config(self.dns_fields[key]))
             if "\n" in value or "\r" in value:
                 raise ContainerError("DNS credentials must be single-line values")
             values.append("export {}={}\n".format(key, shlex.quote(value)))
@@ -218,8 +221,16 @@ class Container(BaseContainer):
                 all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in labels))
 
     def _resolve_root_domain(self, domain: str) -> str:
-        if (not isinstance(domain, str) or "." not in domain or not self._dns_name(domain)) and (
-                self.enable and self.get_config("NGINX_HTTPS_ENABLED", type=bool)):
+        if not self.enable or (isinstance(domain, str) and "." in domain and self._dns_name(domain)):
+            return domain
+        if Config.is_read_only_resolution():
+            try:
+                https = self.config.peek("NGINX_HTTPS_ENABLED")
+            except ConfigNotFoundError:
+                return domain
+        else:
+            https = self.get_config("NGINX_HTTPS_ENABLED", type=bool)
+        if https:
             raise ValueError("Configure NGINX_ROOT_DOMAIN with a DNS domain for HTTPS.")
         return domain
 

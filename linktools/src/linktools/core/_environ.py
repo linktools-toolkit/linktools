@@ -430,7 +430,7 @@ class BaseEnviron(abc.ABC):
         """Build the process-wide, ConfigSchema-backed main Config.
 
         Source precedence: EnvironmentSource > RuntimeOverrideSource
-        > PersistentSource > global-config > DefaultSource.
+        > PersistentSource > profile defaults > global-config > DefaultSource.
         """
         return self.build_config("main", self.name.upper() + "_")
 
@@ -443,26 +443,26 @@ class BaseEnviron(abc.ABC):
         """Build a Config for ``namespace``.
 
         Source precedence: EnvironmentSource > RuntimeOverrideSource >
-        PersistentSource > global-config > DefaultSource.
+        PersistentSource > profile defaults > global-config > DefaultSource.
         """
         from ._config import (
             ConfigSchema, EnvironmentSource, RuntimeOverrideSource, PersistentSource,
-            Config as NewConfig, DictSource, DefaultSource,
+            Config as NewConfig, DictSource, FileSource, DefaultSource,
         )
 
         schema = ConfigSchema()
         profile = self.profile
+        profile_values = {key[len(env_prefix):]: value for key, value in profile.get("env", {}).items()
+                          if key.startswith(env_prefix)}
+        profile_values.update(profile.get("config", {}))
         return NewConfig(
             self,
             schema,
             sources=[
-                EnvironmentSource(
-                    (profile.get("config", {}), ""),
-                    (profile.get("env", {}), env_prefix),
-                    (os.environ, env_prefix),
-                ),
+                EnvironmentSource((os.environ, env_prefix)),
                 RuntimeOverrideSource(),
                 PersistentSource(self._config_store, namespace),
+                FileSource(profile_values, name="profile"),
                 DictSource(self.global_config, name="global-config"),
                 DefaultSource(schema),
             ],

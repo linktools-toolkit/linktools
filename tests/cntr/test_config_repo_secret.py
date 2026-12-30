@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Repository metadata defines secret fields on the shared manager Config."""
 import logging
+import pytest
 
 import _harness
 
@@ -175,14 +176,8 @@ def test_validate_uses_repo_field_secret_and_never_prints_it(monkeypatch, tmp_pa
     assert _SECRET_VALUE not in out
 
 
-# Per-repository Config isolation, and the field-ownership/collision checks
-# that used to guard it, were both intentionally removed: every container
-# (builtin or third-party) now shares one Config/schema outright, and
-# ConfigSchema.define() always succeeds, replacing whatever definition (if
-# any) previously held that field name. Two repos declaring the SAME field
-# name with different specs therefore no longer raises -- the
-# later-registered definition simply wins.
-def test_two_repos_disagreeing_on_a_field_spec_last_registered_wins(tmp_path):
+def test_two_repos_disagreeing_on_a_field_spec_are_rejected(tmp_path):
+    from linktools.cntr import ContainerError
     repo_a = _repo_with_port_field(tmp_path, "repo_a", "ConfigField(secret=True)")
     repo_b = _repo_with_port_field(tmp_path, "repo_b", "ConfigField(secret=False)")
 
@@ -191,10 +186,8 @@ def test_two_repos_disagreeing_on_a_field_spec_last_registered_wins(tmp_path):
     manager.repos.add(str(repo_b))
     manager.installed_state.add("repo_a", "repo_b")
 
-    manager.prepare_installed_containers()
-    field = manager.config.schema.get("PORT")
-    assert field is not None
-    assert field.secret in (True, False)
+    with pytest.raises(ContainerError, match="Conflicting config field PORT"):
+        manager.prepare_installed_containers()
 
 
 def _plain_repo(tmp_path, name):

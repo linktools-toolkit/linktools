@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 from linktools.cli import BaseCommandGroup, CommandParser, subcommand, subcommand_argument
 from linktools.cli.argparse import KeyValueAction, LazyChoices
-from linktools.core import ConfigField, redact_config_value
+from linktools.core import Config, ConfigField, redact_config_value
 from linktools.errors import ConfigNotFoundError
 from ..container import ContainerError
 from . import _shared
@@ -60,15 +60,22 @@ class ConfigCommand(BaseCommandGroup):
         keys = set()
         for container in target_containers:
             keys.update(container.fields)
-            keys.update(container.extra_fields)
+            with Config.read_only_resolution():
+                try:
+                    extra = container.extra_fields
+                except ConfigNotFoundError:
+                    continue
+                for key, spec in extra.items():
+                    manager.register_config_field("container:" + container.name, ConfigField.coerce(key, spec))
+                    keys.add(key)
         if not names:
-            keys.update(key for key, value in manager.fields.items() if not isinstance(value, ConfigField))
+            keys.update(manager.fields)
             # Unconfigured manager fields may prompt, so only include persisted extras.
             keys.update(config.persisted_keys())
 
         for key in sorted(keys):
             try:
-                value = config.get(key)
+                value = config.peek(key)
             except ConfigNotFoundError:
                 continue
             if show_secret:
@@ -116,7 +123,8 @@ class ConfigCommand(BaseCommandGroup):
         # Do not resolve schema-only fields that nobody has configured yet.
         for key in config.persisted_keys():
             try:
-                config.validate_value(key, config.persisted_value(key))
+                with Config.read_only_resolution():
+                    config.validate_value(key, config.persisted_value(key))
             except Exception as exc:  # noqa: BLE001 - report every invalid key
                 errors.append(dict(key=key, error=str(exc)))
 

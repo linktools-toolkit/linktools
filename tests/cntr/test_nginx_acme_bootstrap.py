@@ -560,7 +560,8 @@ esac
 def test_build_account_uses_live_storage_without_revision_lookup(fresh_manager, monkeypatch, source):
     container = fresh_manager.containers["nginx"]
     fresh_manager.config.set("NGINX_HTTPS_ENABLED", True)
-    container.__dict__.update(extra_fields={}, _rendered_site_files=({}, False))
+    container.__dict__.update(dnsapi={"test": {"env": {}}}, _rendered_site_files=({}, False))
+    fresh_manager.config.set("ACME_DNS_API", "test")
     for name, path in (("live", container.get_app_path("certs", "live", "acme")),
                        ("seed", container.get_app_path("acme"))):
         if source == name or (source == "live" and name == "seed"):
@@ -712,3 +713,27 @@ def test_site_certificate_domains_allow_wildcards_and_empty_entries(fresh_manage
         "http": SimpleNamespace(enabled=True, https=False, cert_domains=("_",)),
     }
     assert nginx.acme_ssl_domains == ["example.test", "*.example.test", "*.other.test", "app.other.test"]
+
+
+def test_dns_metadata_discovery_is_pure_and_provider_selection_is_current(fresh_manager, monkeypatch):
+    container = fresh_manager.containers["nginx"]
+    monkeypatch.setattr(container, "get_config", lambda *args, **kwargs: pytest.fail("metadata evaluated config"))
+    container.__dict__.pop("fields", None)
+    container.__dict__.pop("dns_fields", None)
+    container.__dict__["dnsapi"] = {
+        "first": {"env": {"FIRST_KEY": {"required": True}}},
+        "second": {"env": {"SECOND_KEY": {"required": True}}},
+    }
+    assert container.fields["FIRST_KEY"].secret and container.fields["SECOND_KEY"].secret
+    reads = []
+    values = {"NGINX_HTTPS_ENABLED": True, "ACME_DNS_API": "first", "FIRST_KEY": "first", "SECOND_KEY": "second"}
+    def resolve(key, **kwargs):
+        name = key if isinstance(key, str) else key.name
+        reads.append(name)
+        return values[name]
+    monkeypatch.setattr(container, "get_config", resolve)
+    assert container.acme_dns_environment == "export FIRST_KEY=first\n"
+    values["ACME_DNS_API"] = "second"
+    reads.clear()
+    assert container.acme_dns_environment == "export SECOND_KEY=second\n"
+    assert "FIRST_KEY" not in reads

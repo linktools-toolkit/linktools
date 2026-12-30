@@ -264,3 +264,9 @@ def test_nginx_inherited_domain_never_qualifies_an_unset_root(root, wildcard, na
     assert site.enabled == bool(expected)
     public_url = "" if expected in ("", "_") else "http://%s:8080" % expected
     assert config.resolve(load_nginx_url(site)) == public_url
+
+
+def test_nginx_url_accepts_unique_producer(fresh_manager):
+    producer = fresh_manager.containers["portainer"]
+    assert producer.config.resolve(load_nginx_url(producer, "ui")) == producer.config.resolve(
+        load_nginx_url(ResolvedSite.find(producer), "ui"))

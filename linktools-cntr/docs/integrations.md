@@ -581,7 +581,7 @@ not control HTTP proxy or gRPC traffic.
 A custom template owns the server's business directives and locations, not its
 listeners, TLS, authentication endpoint or WAF forwarding. Context contains
 `site`, `container`, `nginx`, `config`, and `template_vars`, plus `route_level_auth` (a boolean)
-when sharing a hostname requires location-level authentication. Read environment
+which indicates whether sharing a hostname requires location-level authentication. Read environment
 values with `config.get("KEY")`. Undefined fields fail rendering.
 
 Jinja names start with `local/` (the entry template's directory tree) or

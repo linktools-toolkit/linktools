@@ -1113,25 +1113,44 @@ class ConfigResolver:
         except (ConfigNotFoundError, ConfigPromptError) as exc:
             raise ConfigProviderUnavailable(str(exc)) from exc
 
+    def peek(self, key: str) -> "ResolvedConfig":
+        """Inspect explicit or static values without evaluating a provider."""
+        field = self._schema.get(key)
+        with self.read_only_resolution():
+            if field is None:
+                source_name, raw, present = self._first_present_raw(key)
+                if present:
+                    return ResolvedConfig(raw, None, source_name, raw)
+            else:
+                source, raw, present = self._first_present_before_provider(field)
+                if not present and field.provider is None:
+                    source, raw, present = self._first_present(field)
+                    if not present and field.default is not MISSING:
+                        return ResolvedConfig(self._cast_validate(field, field.default), field, "default", field.default)
+                if present:
+                    return ResolvedConfig(self._cast_validate(field, raw, base_path=source.base_path),
+                                          field, source.name, raw)
+        raise ConfigNotFoundError("config %r has no available value without resolving its provider" % key)
+
     def explain(self, key: str) -> dict:
         try:
-            resolved = self.resolve(key)
+            resolved = self.peek(key)
         except _ReadOnlyConfigNotFoundError:
             raise
         except ConfigNotFoundError:
-            # Key is neither in the schema nor present in any source.
+            field = self._schema.get(key)
             return {
                 "key": key,
-                "unknown": True,
+                "unknown": field is None,
                 "found": False,
                 "resolved_value": MISSING,
                 "selected_source": None,
                 "raw_value": MISSING,
                 "all_candidates": [],
-                "secret": False,
-                "deprecated": False,
-                "description": "",
-                "warnings": ["key is not set and has no default"],
+                "secret": bool(field and field.secret),
+                "deprecated": bool(field and field.deprecated),
+                "description": field.description if field is not None else "",
+                "warnings": ["no value available without resolving providers"],
             }
         field = resolved.field
         unknown = field is None
@@ -1342,6 +1361,10 @@ class Config:
         if persistent:
             persistent.delete(key)
         self._resolver.clear_memo()
+
+    def peek(self, key: str) -> "Any":
+        """Read available explicit or static configuration without invoking a provider."""
+        return self._resolver.peek(key).value
 
     def explain(self, key: str) -> dict:
         return self._resolver.explain(key)
