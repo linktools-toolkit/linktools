@@ -375,8 +375,8 @@ Consumers use the resolved endpoint URL; the root index URL derives from actual
 HTTPS policy and listener ports unless `NGINX_INDEX_URL` is explicitly set.
 
 
-`DOCKER_SUDO_ENABLED` determines whether Docker requests privilege on platforms
-where sudo is needed; it does not describe the daemon's rootless mode. The
+`DOCKER_SUDO_ENABLED` controls whether Docker commands request sudo on macOS
+and Linux when the current user is not root; it does not describe the daemon's rootless mode. The
 runtime backend is always Docker and its status identifies it as such.
 `COMPOSE_RESTART` and `COMPOSE_LOGGING` use the native Compose value shape;
 an explicitly supplied service restart or logging configuration wins.

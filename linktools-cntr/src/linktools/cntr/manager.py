@@ -99,7 +99,7 @@ class ContainerManager:
             )),
             DOCKER_SUDO_ENABLED=ConfigField.chain(
                 ConfirmProvider(cached=True), cast=bool, default=True,
-            ) if self.system == "linux" and os.getuid() != 0 else ConfigField(cast=bool, default=True),
+            ) if self.system in ("darwin", "linux") and self.uid != 0 else ConfigField(cast=bool, default=True),
 
             DOCKER_APP_PATH=ConfigField.chain(
                 PromptProvider(cached=True), cast="path", default=str(self.data_path.joinpath("app")),

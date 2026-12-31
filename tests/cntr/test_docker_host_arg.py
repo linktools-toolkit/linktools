@@ -87,3 +87,40 @@ def test_display_host_and_connection_endpoint_keep_distinct_semantics(
     spec = fresh_manager.runtime.docker_args("ps")
     assert spec.args == ("docker", *args, "ps")
     assert spec.privilege is docker_sudo_enabled
+
+
+@pytest.mark.parametrize("system", ["linux", "darwin"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_nonroot_docker_sudo_choice_controls_displayed_command(tmp_path, monkeypatch, system, enabled):
+    from linktools.cntr.manager import ContainerManager
+    from test_config_no_on_prepare import _fresh_standalone_manager
+
+    monkeypatch.setattr(ContainerManager, "system", system)
+    monkeypatch.setattr(ContainerManager, "uid", 1000)
+    manager = _fresh_standalone_manager(tmp_path)
+    calls = []
+
+    def confirm(prompt, **kwargs):
+        calls.append(prompt)
+        return enabled
+
+    monkeypatch.setattr("linktools.rich.confirm", confirm)
+    spec = manager.runtime.docker_args("ps")
+    assert calls == ["DOCKER_SUDO_ENABLED"]
+    assert manager.config.persisted_value("DOCKER_SUDO_ENABLED") is enabled
+    assert spec.privilege is enabled
+    args = manager.runtime.display_args(spec)
+    assert args[0] == ("sudo" if enabled else "docker")
+    assert args[-2:] == ("docker", "ps")
+
+
+@pytest.mark.parametrize("system,uid", [("linux", 0), ("darwin", 0), ("windows", 1000)])
+def test_sudo_not_requested_when_platform_or_uid_never_uses_it(tmp_path, monkeypatch, system, uid):
+    from linktools.cntr.manager import ContainerManager
+    from test_config_no_on_prepare import _fresh_standalone_manager
+
+    monkeypatch.setattr(ContainerManager, "system", system)
+    monkeypatch.setattr(ContainerManager, "uid", uid)
+    manager = _fresh_standalone_manager(tmp_path)
+    monkeypatch.setattr("linktools.rich.confirm", lambda *a, **kw: pytest.fail("unnecessary sudo prompt"))
+    assert manager.runtime.display_args(manager.runtime.docker_args("ps")) == ("docker", "ps")
