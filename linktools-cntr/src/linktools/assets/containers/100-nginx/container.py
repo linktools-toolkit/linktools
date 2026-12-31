@@ -349,9 +349,12 @@ class Container(BaseContainer):
                      if name in ("Host", "Upgrade", "Connection", "X-Forwarded-For"))
 
     def header_items(self, site: "ResolvedSite | SimpleNamespace", overrides: "Mapping[str, str | None] | None" = None,
-                     authentication: bool = False) -> "tuple[tuple[str, str], ...]":
-        """Build a complete case-insensitive header set for one proxy location."""
+                     *, kind: str = "proxy") -> "tuple[tuple[str, str], ...]":
+        """Build the complete header set for a proxy, gRPC or auth location."""
+        authentication = kind == "auth"
         headers = dict(self.request_headers)
+        if kind == "grpc":
+            headers.update({"Connection": "", "Upgrade": ""})
         for name in self.identity_headers:
             headers["X-Auth-" + name] = (
                 "$identity_" + site.var_name + "_" + name.lower()

@@ -586,7 +586,7 @@ not rendered again; use Jinja comments to disable logic and raw blocks to emit
 another template language.
 
 ```jinja
-{% from "nginx/headers.j2" import proxy_headers with context %}
+{% from "nginx/location.j2" import proxy_headers with context %}
 location / {
     {{ proxy_headers({"Host": "$host", "Authorization": "$http_authorization",
                       "X-Forwarded-For": None}) }}
@@ -595,16 +595,17 @@ location / {
 }
 ```
 
-`proxy_headers` and `grpc_headers` share one default header definition and emit
-complete same-level sets. On shared hostnames with different authentication
-requirements, use `route_authorization()` (also from `nginx/headers.j2`)
+`proxy_headers` and `grpc_headers` share one header definition and emit
+complete same-level sets. `grpc_headers` suppresses `Connection` and `Upgrade`
+by default; explicit overrides still apply. On shared hostnames with different authentication
+requirements, use `route_auth()` (also from `nginx/location.j2`)
 inside each native location, or write equivalent native nginx directives.
 The authorization macro enables that route's declared authentication, or turns
 it off for an unauthenticated route. A location without an explicit override
 inherits the server's deny-by-default check. Native nginx validates directive
 syntax; generated text is not searched for a particular directive spelling.
 Explicit native `auth_request off` continues to override inherited protection
-for intentional login endpoints; do not call `route_authorization()` there.
+for intentional login endpoints; do not call `route_auth()` there.
 Override names are case-insensitive; values are native
 nginx complex values, not directives or prequoted strings. `None` or `""` emits
 an empty value so nginx suppresses that header. Adding a separate native

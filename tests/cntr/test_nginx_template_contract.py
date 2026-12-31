@@ -54,7 +54,7 @@ def test_waf_forwarding_and_origin_trust_use_only_tengine_peer(fresh_manager):
 def test_header_macros_merge_case_insensitively_and_preserve_native_values(fresh_manager, tmp_path):
     nginx = fresh_manager.containers["nginx"]
     source = tmp_path / "business.conf"
-    source.write_text('''{% from "nginx/headers.j2" import proxy_headers, grpc_headers with context %}
+    source.write_text('''{% from "nginx/location.j2" import proxy_headers, grpc_headers with context %}
 {{ proxy_headers({"host": "$native_host", "Origin": "https://$original_host/a\\\\b"}) }}
 {{ grpc_headers({"Forwarded": "for=$original_client_ip"}) }}''')
     rendered = nginx._render_site_template(nginx, source, make_site())
@@ -62,10 +62,26 @@ def test_header_macros_merge_case_insensitively_and_preserve_native_values(fresh
     assert 'proxy_set_header "Host" ' not in rendered
     assert 'proxy_set_header "host" "$native_host";' in rendered
     assert 'grpc_set_header "Forwarded" "for=$original_client_ip";' in rendered
+    assert 'proxy_set_header "Connection" "$connection_upgrade";' in rendered
+    assert 'proxy_set_header "Upgrade" "$http_upgrade";' in rendered
+    assert 'grpc_set_header "Connection" "";' in rendered
+    assert 'grpc_set_header "Upgrade" "";' in rendered
     for name in ("Scheme", "Host", "URI", "Method", "Client-IP"):
         assert 'proxy_set_header "X-Proxy-Original-' + name + '" "";' in rendered
     assert 'proxy_set_header "X-Forwarded-For" "$original_client_ip";' in rendered
     assert 'proxy_set_header "Forwarded" "";' in rendered
+
+
+def test_grpc_headers_preserve_explicit_case_insensitive_overrides(fresh_manager, tmp_path):
+    nginx = fresh_manager.containers["nginx"]
+    source = tmp_path / "grpc.conf"
+    source.write_text('''{% from "nginx/location.j2" import grpc_headers with context %}
+{{ grpc_headers({"connection": "$custom_connection", "upgrade": None}) }}''')
+    rendered = nginx._render_site_template(nginx, source, make_site())
+    assert 'grpc_set_header "connection" "$custom_connection";' in rendered
+    assert 'grpc_set_header "upgrade" "";' in rendered
+    assert 'grpc_set_header "Connection" ' not in rendered
+    assert 'grpc_set_header "Upgrade" ' not in rendered
 
 
 @pytest.mark.parametrize("overrides", [
@@ -110,7 +126,7 @@ def test_header_names_are_quoted_and_auth_data_is_not_reinterpreted(fresh_manage
     nginx = fresh_manager.containers["nginx"]
     site = make_site(auth_headers={"#Odd": "{{not_jinja}} $value"})
     source = tmp_path / "business.conf"
-    source.write_text('{% from "nginx/headers.j2" import proxy_headers with context %}{{ proxy_headers() }}')
+    source.write_text('{% from "nginx/location.j2" import proxy_headers with context %}{{ proxy_headers() }}')
     assert 'proxy_set_header "#Odd" ' in nginx._render_site_template(nginx, source, site)
     maps = nginx._render_site_template(nginx, nginx.get_source_path("templates", "maps.conf"), site)
     assert "{{not_jinja}} ${literal_dollar}value" in maps
@@ -124,7 +140,7 @@ def test_namespaced_single_pass_includes_comments_raw_and_literal_values(fresh_m
     source.write_text('''# {{ template_vars.comment }}
 {% include "local/headers.j2" %}
 {% include "local/child.conf" %}
-{% from "nginx/headers.j2" import proxy_headers with context %}{{ proxy_headers() }}
+{% from "nginx/location.j2" import proxy_headers with context %}{{ proxy_headers() }}
 {% raw %}{{port}}{% endraw %}''')
     rendered = nginx._render_site_template(nginx, source, make_site(template_vars={
         "comment": "evaluated", "literal": "{{unexpanded}} $native",
@@ -293,7 +309,7 @@ def test_site_auth_headers_validated_once_for_maps_and_locations(fresh_manager, 
     nginx = fresh_manager.containers["nginx"]
     source = tmp_path / "site.conf"
     source.write_text(
-        '{% from "nginx/headers.j2" import proxy_headers, grpc_headers with context %}'
+        '{% from "nginx/location.j2" import proxy_headers, grpc_headers with context %}'
         'location /http { {{ proxy_headers() }} proxy_pass http://app:8080; }'
         'location /grpc { {{ grpc_headers() }} grpc_pass grpc://app:8081; }')
     site = generation_site(nginx, template=source, https=True,
@@ -337,12 +353,12 @@ def test_shared_hostname_preserves_independent_auth_and_bypass(fresh_manager, tm
     public_template = tmp_path / "public.conf"
     protected_template = tmp_path / "protected.conf"
     public_template.write_text(
-        '{% from "nginx/headers.j2" import proxy_headers, route_authorization with context %}'
-        'location /public { {{ route_authorization() }} {{ proxy_headers() }} '
+        '{% from "nginx/location.j2" import proxy_headers, route_auth with context %}'
+        'location /public { {{ route_auth() }} {{ proxy_headers() }} '
         'proxy_pass http://public:8080; }')
     protected_template.write_text(
-        '{% from "nginx/headers.j2" import proxy_headers, route_authorization with context %}'
-        'location /admin { {{ route_authorization() }} {{ proxy_headers() }} '
+        '{% from "nginx/location.j2" import proxy_headers, route_auth with context %}'
+        'location /admin { {{ route_auth() }} {{ proxy_headers() }} '
         'proxy_pass http://protected:8080; }')
     public = generation_site(nginx, "public", template=public_template, https=True, auth=False)
     protected = generation_site(
@@ -511,8 +527,8 @@ def test_request_header_definition_drives_business_auth_and_waf(fresh_manager, m
         for name, value in nginx.request_headers
     ))
     site = make_site(waf=True)
-    for authentication in (False, True):
-        headers = dict(nginx.header_items(site, authentication=authentication))
+    for kind in ("proxy", "grpc", "auth"):
+        headers = dict(nginx.header_items(site, kind=kind))
         assert headers["Host"] == '\"$custom_host\"'
         assert headers["X-Forwarded-For"] == '\"$original_client_ip\"'
         assert headers["Forwarded"] == '\"\"'

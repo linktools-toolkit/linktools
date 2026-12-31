@@ -610,8 +610,8 @@ def test_native_shared_host_keeps_public_and_authenticated_routes_isolated(fresh
         for member, location in ((public, "/public"), (admin, "/admin")):
             path = tmp_path / (member.key + ".j2")
             path.write_text(
-                '{% from "nginx/headers.j2" import proxy_headers, route_authorization with context %}'
-                'location ' + location + ' { {{ route_authorization() }} {{ proxy_headers() }} '
+                '{% from "nginx/location.j2" import proxy_headers, route_auth with context %}'
+                'location ' + location + ' { {{ route_auth() }} {{ proxy_headers() }} '
                 'proxy_pass http://127.0.0.1:' + str(app.server_port) + '; }')
             business.append(nginx._render_site_template(
                 producer, path, member, route_level_auth=True))
