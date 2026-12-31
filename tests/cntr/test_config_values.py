@@ -499,3 +499,17 @@ def test_site_auth_headers_resolve_native_mapping_once(fresh_manager, monkeypatc
     monkeypatch.setattr(config, "resolve", recorded)
     assert dict(site.auth_headers) == {"Authorization": "value"}
     assert calls.count("value") == 1
+
+
+def test_site_policy_objects_accept_subclasses() -> None:
+    class Auth(Nginx.Auth):
+        pass
+
+    class Waf(Nginx.Waf):
+        pass
+
+    config = make_config(NGINX_HTTPS_ENABLED=True, NGINX_AUTH_ENABLED=True, NGINX_WAF_ENABLED=True)
+    declaration = Nginx.site("app.test", auth=Auth(bypass=("/auth",)), waf=Waf(bypass=("/waf",)))
+    site = make_site(config, declaration, ("nginx", "authelia", "safeline"))
+    assert site.auth and site.waf
+    assert site.auth_bypass == ("/auth",) and site.waf_bypass == ("/waf",)

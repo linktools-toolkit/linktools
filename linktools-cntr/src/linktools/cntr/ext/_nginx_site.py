@@ -113,13 +113,13 @@ class ResolvedSite:
     def _auth_policy(self) -> "Nginx.Auth":
         from ._nginx import Nginx
         value = self.producer.config.resolve(self._declaration.auth)
-        return value if type(value) is Nginx.Auth else Nginx.Auth(enabled=value)
+        return value if issubclass(type(value), Nginx.Auth) else Nginx.Auth(enabled=value)
 
     @cached_property
     def _waf_policy(self) -> "Nginx.Waf":
         from ._nginx import Nginx
         value = self.producer.config.resolve(self._declaration.waf)
-        return value if type(value) is Nginx.Waf else Nginx.Waf(enabled=value)
+        return value if issubclass(type(value), Nginx.Waf) else Nginx.Waf(enabled=value)
 
     def _switch(self, name: str) -> bool:
         if not self.enabled:
