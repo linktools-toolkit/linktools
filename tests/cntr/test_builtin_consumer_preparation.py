@@ -25,6 +25,7 @@ def _container(name, monkeypatch):
     container.manager = SimpleNamespace(
         runtime=SimpleNamespace(chmod=_unexpected, chown=_unexpected), user="test")
     container._name = name.split("-", 1)[1]
+    container.enable = True
     container._prepared = []
     monkeypatch.setattr(container, "prepare_files", lambda files, **kwargs: (
         container._prepared.append((container, files, kwargs)) or Path("/generated") / REVISION))
@@ -84,7 +85,7 @@ def test_nginx_consumer_checks_compatible_certificates_without_reading_dns_secre
     from dataclasses import replace
     container = _container("100-nginx", monkeypatch)
     container.__dict__.update( sites={}, config_path=Path("/generated") / REVISION)
-    monkeypatch.setattr(container, "get_config", lambda key, **kwargs: False)
+    monkeypatch.setattr(container, "get_config", lambda key, **kwargs: "_" if key == "NGINX_ROOT_DOMAIN" else False)
     calls = []
     container.manager.compose_runner = SimpleNamespace(validate_service=lambda *args, **kwargs:
         calls.append(args) or SimpleNamespace(succeeded=True, stdout="", stderr=""))
@@ -365,7 +366,7 @@ def test_selected_nginx_requires_unselected_auth_and_waf_services_running(monkey
         "authelia": SimpleNamespace(enable=True),
         "safeline": SimpleNamespace(enable=True, services={"safeline-mgt": {}, "safeline-tengine": {}}),
     })
-    monkeypatch.setattr(container, "get_config", lambda key, **kwargs: False)
+    monkeypatch.setattr(container, "get_config", lambda key, **kwargs: "_" if key == "NGINX_ROOT_DOMAIN" else False)
     calls = []
     container.manager.compose_runner = SimpleNamespace(validate_service=lambda *args, **kwargs:
         calls.append(args) or SimpleNamespace(succeeded=True, stdout="", stderr=""))

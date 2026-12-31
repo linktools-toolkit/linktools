@@ -43,6 +43,7 @@ def _consumer(declarations: dict, *, nginx: bool = True, **overrides: object) ->
         container.__dict__["integrations"] = ()
         container.get_config = config
         containers[name] = container
+    manager.loader = SimpleNamespace(containers=containers)
     manager.containers = containers
     installed = [container for name, container in containers.items() if nginx or name != "nginx"]
     manager.installed_state = SimpleNamespace(get=lambda resolve=False: installed)
