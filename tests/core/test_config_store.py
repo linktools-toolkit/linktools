@@ -297,20 +297,3 @@ def test_two_namespaces_of_the_same_store_can_nest_transactions(store):
             tx_b.set("k", "b-value")
     assert a.get("k") == "a-value"
     assert b.get("k") == "b-value"
-
-
-def test_edit_values_is_atomic_and_rolls_back_on_failure(store):
-    store.save(old=False, unrelated={"value": "unchanged"})
-    with pytest.raises(ValueError):
-        with store.edit_values() as values:
-            values["new"] = values.pop("old")
-            raise ValueError("failed migration")
-    assert store.get("old") is False and "new" not in store
-    with store.edit_values() as values:
-        values["new"] = values.pop("old")
-    assert store.get("new") is False and "old" not in store
-    assert store.get("unrelated") == {"value": "unchanged"}
-    revision = store.revision
-    with store.edit_values():
-        pass
-    assert store.revision == revision

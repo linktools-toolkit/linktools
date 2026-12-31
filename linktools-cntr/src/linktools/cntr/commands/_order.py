@@ -30,7 +30,6 @@ CONFIG_COMMAND_ORDER = {
     "edit": "060-edit",
     "reload": "070-reload",
     "validate": "080-validate",
-    "migrate": "090-migrate",
 }
 
 REPO_COMMAND_ORDER = {

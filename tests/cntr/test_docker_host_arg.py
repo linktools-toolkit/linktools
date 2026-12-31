@@ -68,15 +68,6 @@ def test_bare_socket_path_gets_a_unix_scheme(fresh_manager, monkeypatch):
     assert calls == [("docker", "-H", "unix:///custom/docker.sock", "ps")]
 
 
-def test_legacy_podman_value_is_rejected_by_migration(fresh_manager):
-    from linktools.cntr._migrate import migrate_config_values
-    from linktools.errors import ConfigError
-    fresh_manager.config.persist("DOCKER_TYPE", "podman")
-    with pytest.raises(ConfigError, match="invalid legacy Docker privilege setting"):
-        migrate_config_values(fresh_manager.config)
-    assert fresh_manager.config.persisted_value("DOCKER_TYPE") == "podman"
-
-
 @pytest.mark.parametrize("docker_sudo_enabled", [True, False])
 @pytest.mark.parametrize("configured,display,args", [
     (None, "/var/run/docker.sock", ()),

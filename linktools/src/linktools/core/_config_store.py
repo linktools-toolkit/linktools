@@ -173,18 +173,6 @@ class ConfigStore(object):
                 self._touch()
         return removed
 
-    @contextlib.contextmanager
-    def edit_values(self) -> "Iterator[dict[str, Any]]":
-        """Stage a multi-key edit and commit it once under the existing lock."""
-        with self._locked():
-            values = copy.deepcopy(self._data)
-            yield values
-            if values != self._data:
-                previous = self._data
-                self._data = values
-                self._flush_or_recover(previous)
-                self._touch()
-
     def _flush_or_recover(self, previous: "dict[str, Any]") -> None:
         """Write ``self._data`` to disk; on failure, synchronise memory to
         the best-known persisted state and re-raise the original exception.

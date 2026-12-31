@@ -533,17 +533,6 @@ class PersistentSource(ConfigSource):
         full_values = {self._full(key): value for key, value in values.items()}
         self._store.save(**full_values)
 
-    @contextmanager
-    def edit_values(self) -> "Iterator[dict[str, Any]]":
-        with self._store.edit_values() as all_values:
-            prefix = self._prefix
-            values = {key[len(prefix):]: value for key, value in all_values.items() if key.startswith(prefix)}
-            yield values
-            for key in tuple(all_values):
-                if key.startswith(prefix):
-                    del all_values[key]
-            all_values.update({self._full(key): value for key, value in values.items()})
-
     def delete(self, key: str) -> bool:
         return self._store.remove(self._full(key))
 
@@ -1392,18 +1381,6 @@ class Config:
         for source in self._sources:
             known.update(source.keys())
         return sorted(known)
-
-    @contextmanager
-    def edit_persisted(self) -> "Iterator[dict[str, Any]]":
-        """Atomically edit the raw values in this persistent namespace."""
-        if self.is_read_only_resolution():
-            raise ConfigError("Persistent config changes are unavailable during read-only resolution")
-        persistent = self._find(PersistentSource)
-        if persistent is None:
-            raise ConfigError("no PersistentSource configured")
-        with persistent.edit_values() as values:
-            yield values
-        self._resolver.clear_memo()
 
     def persisted_value(self, key: str) -> "Any":
         """Read the stored raw value without applying higher-priority sources."""

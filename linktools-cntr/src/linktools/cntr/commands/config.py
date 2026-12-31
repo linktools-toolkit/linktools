@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 from linktools.cli import BaseCommandGroup, CommandParser, subcommand, subcommand_argument
 from linktools.cli.argparse import KeyValueAction, LazyChoices
-from linktools.core import Config, ConfigField, redact_config_value
+from linktools.core import Config, redact_config_value
 from linktools.errors import ConfigNotFoundError
 from ..container import ContainerError
 from . import _shared
@@ -133,15 +133,6 @@ class ConfigCommand(BaseCommandGroup):
 
         if errors:
             raise ContainerError(f"{len(errors)} persisted config value(s) failed validation")
-
-    @subcommand("migrate", order=CONFIG_COMMAND_ORDER["migrate"], help="migrate renamed persisted config keys")
-    def on_command_migrate(self) -> None:
-        from .._migrate import migrate_config_values
-        moved = migrate_config_values(_shared.manager.config)
-        for old, new in moved.items():
-            self.logger.info("%s -> %s", old, new)
-        if not moved:
-            self.logger.info("No renamed persisted keys.")
 
     @subcommand("edit", order=CONFIG_COMMAND_ORDER["edit"], help="edit the config file in an editor")
     @subcommand_argument("--editor", help="editor to use to edit the file")

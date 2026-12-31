@@ -127,59 +127,8 @@ def test_validate_checks_raw_persisted_value_under_runtime_override(fresh_manage
         ConfigCommand().on_command_validate()
 
 
-def test_migrate_renamed_configuration_preserves_values(fresh_manager, capsys):
-    fresh_manager.config.persist("HOST", "old-host.test")
-    fresh_manager.config.remove("DOCKER_SUDO_ENABLED")
-    fresh_manager.config.persist("DOCKER_TYPE", "docker-rootless")
-    fresh_manager.config.persist("SERVICE_RESTART_POLICY", "always")
-    fresh_manager.config.persist("SERVICE_LOG_DRIVER", "local")
-    fresh_manager.config.persist("SERVICE_LOG_MAX_SIZE", "20m")
-    fresh_manager.config.persist("NGINX_AUTH_ENABLE", False)
-    fresh_manager.config.persist("NGINX_WAF_ENABLE", True)
-    fresh_manager.config.persist("NGINX_ROOT_DOMAIN", "example.test")
-    command = ConfigCommand()
-    command.on_command_list(names=[], show_secret=True)
-    assert "NGINX_AUTH_ENABLE=False" in capsys.readouterr().out
-    command.on_command_get(keys=["NGINX_WAF_ENABLE"], show_secret=True)
-    assert "NGINX_WAF_ENABLE=True" in capsys.readouterr().out
-    command.on_command_explain(key="HOST", as_json=True)
-    assert json.loads(capsys.readouterr().out)["resolved_value"] == "old-host.test"
-    command.on_command_set(configs={"NGINX_ROOT_DOMAIN": "example.test"})
-    with pytest.raises(ContainerError, match="Renamed configuration keys"):
-        fresh_manager.compose_operations.select()
-    with pytest.raises(ContainerError, match="Renamed configuration keys"):
-        fresh_manager.prepare_installed_containers()
-    command.on_command_migrate()
-    fresh_manager.compose_operations.select()
-    assert fresh_manager.config.get("CNTR_HOST") == "old-host.test"
-    assert fresh_manager.config.get("DOCKER_SUDO_ENABLED") is False
-    assert fresh_manager.config.get("COMPOSE_RESTART") == "always"
-    assert fresh_manager.config.get("COMPOSE_LOGGING") == {"driver": "local", "options": {"max-size": "20m"}}
-    assert fresh_manager.config.get("NGINX_AUTH_ENABLED") is False
-    assert fresh_manager.config.get("NGINX_WAF_ENABLED") is True
-    assert fresh_manager.config.get("NGINX_ROOT_DOMAIN") == "example.test"
-    assert "NGINX_AUTH_ENABLE" not in fresh_manager.config.persisted_keys()
-    assert "NGINX_WAF_ENABLE" not in fresh_manager.config.persisted_keys()
-
-
-
 def test_mapping_configuration_prints_json(fresh_manager, capsys):
     fresh_manager.config.persist("COMPOSE_LOGGING", {"driver": "local", "options": {"max-size": "20m"}})
     ConfigCommand().on_command_get(keys=["COMPOSE_LOGGING"], show_secret=True)
     content = capsys.readouterr().out.strip().split("=", 1)[1]
     assert json.loads(content) == {"driver": "local", "options": {"max-size": "20m"}}
-
-
-
-def test_migrate_conflicting_values_rolls_back_complete_batch(fresh_manager):
-    from linktools.cntr._migrate import migrate_config_values
-    from linktools.errors import ConfigError
-
-    config = fresh_manager.config
-    config.persist_many({"HOST": "legacy.host", "NGINX_AUTH_ENABLE": False, "NGINX_AUTH_ENABLED": True})
-    with pytest.raises(ConfigError, match="conflicting config keys"):
-        migrate_config_values(config)
-    assert config.persisted_value("HOST") == "legacy.host"
-    assert config.persisted_value("NGINX_AUTH_ENABLE") is False
-    assert config.persisted_value("NGINX_AUTH_ENABLED") is True
-    assert "CNTR_HOST" not in config.persisted_keys()

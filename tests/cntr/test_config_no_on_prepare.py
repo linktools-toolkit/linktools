@@ -64,25 +64,6 @@ def test_config_subcommands_never_run_runtime_callbacks(monkeypatch, fresh_manag
     getattr(ConfigCommand(), subcommand)(**kwargs)
 
 
-@pytest.mark.parametrize("legacy_key,value", [("HTTP_PORT", "80"), ("AUTH_ENABLE", "false"),
-                                             ("NGINX_DEFAULT_PORT", "81")])
-def test_legacy_environment_does_not_block_unrelated_installed_container(
-        tmp_path, monkeypatch, legacy_key, value):
-    manager = _fresh_standalone_manager(tmp_path)
-    manager.installed_state.add("lldap")
-    monkeypatch.setattr(cntr_shared, "manager", manager)
-    monkeypatch.setenv(legacy_key, value)
-    ConfigCommand().on_command_list(names=[])
-    assert {container.name for container in manager.compose_operations.select().project_containers} == {"lldap"}
-
-    # An installed nginx must not silently ignore an earlier configuration.
-    manager.installed_state.add("nginx")
-    with pytest.raises(ContainerError, match=legacy_key):
-        manager.compose_operations.select()
-    manager.installed_state.remove("nginx")
-    assert {container.name for container in manager.compose_operations.select().project_containers} == {"lldap"}
-
-
 def test_root_domain_batch_update_validates_types_before_effective_policy(tmp_path, monkeypatch, capsys):
     from linktools.core import Config
     from linktools.errors import ConfigError

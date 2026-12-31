@@ -11,7 +11,6 @@ from linktools import utils
 from linktools.system import get_gid, get_lan_ip, get_machine, get_system, get_uid, get_user
 from linktools.core import AliasProvider, ConfigField, LazyProvider, PromptProvider, ConfirmProvider
 from linktools.decorator import cached_property
-from linktools.errors import ConfigNotFoundError
 
 from .container import BaseContainer, ContainerError, NoContainerInstalledError
 from .ext import Integration
@@ -332,44 +331,9 @@ class ContainerManager:
             container.register_fields()
         return containers
 
-    def load_operation_config_metadata(self) -> "list[BaseContainer]":
-        """Load metadata and require migrated settings for installed components."""
-        from ._migrate import CONFIG_CHANGED_KEYS
-
-        containers = self.load_installed_config_metadata()
-        owners = {"manager", *("container:" + container.name for container in containers)}
-        persisted = set(self.config.persisted_keys())
-        legacy = []
-        for key, canonical in CONFIG_CHANGED_KEYS.items():
-            if self._config_field_owners.get(canonical) not in owners:
-                continue
-            # HOST can be an unrelated ambient variable.
-            if key == "HOST" and key not in persisted:
-                continue
-            try:
-                self.config.peek(key)
-            except ConfigNotFoundError:
-                continue
-            legacy.append(key)
-        if legacy:
-            raise ContainerError(
-                "Renamed configuration keys: %s. Run ct-cntr config migrate for persisted keys "
-                "and update environment/profile keys." % ", ".join(legacy))
-
-        if self._config_field_owners.get("NGINX_INDEX_URL") in owners:
-            for key in ("NGINX_DEFAULT_SCHEME", "NGINX_DEFAULT_PORT"):
-                try:
-                    self.config.peek(key)
-                except ConfigNotFoundError:
-                    continue
-                raise ContainerError(
-                    "%s is no longer an independent setting; configure NGINX_INDEX_URL if needed "
-                    "and remove the old key." % key)
-        return containers
-
     def prepare_installed_containers(self) -> "list[BaseContainer]":
         """Load config metadata and prepare all installed execution inputs."""
-        containers = self.load_operation_config_metadata()
+        containers = self.load_installed_config_metadata()
         if not containers:
             raise NoContainerInstalledError("No container installed")
         self.lifecycle.prepare(containers)

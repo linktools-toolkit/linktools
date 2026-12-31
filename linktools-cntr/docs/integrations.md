@@ -132,11 +132,8 @@ preparation boundaries. For example, nginx declares all DNS-provider credential
 fields but resolves credentials only for the selected provider. Metadata
 inspection never prompts, selects a provider, or generates a secret.
 
-Migrate `configs` to `fields`, `env_config` to `config`, `extend_configs` to
-`extra_fields`, and `register_configs()` to `register_fields()`. No old aliases
-remain. Namespaces and ConfigField/ConfigRef semantics are unchanged; for renamed
-configuration keys and persisted values, see the migration instructions in
-[the README](../README.md).
+Use `fields`, `config`, `extra_fields`, and `register_fields()` for configuration
+declarations and consumption. The canonical keys are listed in [the README](../README.md).
 
 ## Primary endpoints and explicit extensions
 
