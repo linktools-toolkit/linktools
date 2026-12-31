@@ -240,6 +240,69 @@ def test_config_values_native_template_reads_each_variable_in_its_producer_conte
     assert nginx._render_site_template(site.producer, source, site) == "{{literal}} $host|True|True|0"
 
 
+def test_config_values_native_template_reuses_lazy_value_within_render_only(
+        fresh_manager: "ContainerManager", tmp_path: "Path") -> None:
+    nginx = fresh_manager.containers["nginx"]
+    config = make_config(VALUE="first")
+    reads = []
+
+    def value(c: Config) -> str:
+        result = c.get("VALUE")
+        reads.append(result)
+        return result
+
+    site = make_site(config, Nginx.site("app.test", template_vars={"value": ConfigLazy(value),
+                                                               "unused": ConfigLazy(fail)}))
+    source = tmp_path / "native.conf"
+    source.write_text('{{ template_vars.value }}|{{ template_vars.get("value") }}', encoding="utf-8")
+    assert nginx._render_site_template(site.producer, source, site) == "first|first"
+    assert reads == ["first"]
+    config.set("VALUE", "second")
+    assert nginx._render_site_template(site.producer, source, site) == "second|second"
+    assert reads == ["first", "second"]
+
+
+@pytest.mark.parametrize("waf", [False, True])
+def test_config_values_native_group_variables_reuse_each_producer_resolution(
+        fresh_manager: "ContainerManager", tmp_path: "Path", waf: bool) -> None:
+    nginx = fresh_manager.containers["nginx"]
+    reads = []
+
+    def limit(c: Config) -> str:
+        owner = c.get("OWNER")
+        value = c.get("LIMIT") + reads.count(owner)
+        reads.append(owner)
+        return f"{value}m"
+
+    sites = []
+    for index in range(2):
+        config = make_config(OWNER=index, LIMIT=10, NGINX_HTTP_PORT=80,
+                             NGINX_WAF_ENABLED=waf, NGINX_WAF_PORT=8000,
+                             SAFELINE_ORIGIN_SUBNET_PREFIX="172.29.171")
+        source = tmp_path / (str(index) + ".conf")
+        source.write_text(
+            "# route" + str(index) + ': {{ template_vars.client_max_body_size }}|'
+            '{{ template_vars.get("client_max_body_size") }}|{{ template_vars.get("private", "missing") }}\n'
+            "location /route" + str(index) + " { return 204; }", encoding="utf-8")
+        variables = {"client_max_body_size": ConfigLazy(limit), "unused": ConfigLazy(fail)}
+        if index == 0:
+            variables["private"] = ConfigLazy(lambda c: "first-only")
+        declaration = Nginx.site("app.test", template=source, https=False, waf=waf, auth=False,
+                                 default_server=index == 0, template_vars=variables)
+        site = make_site(config, declaration, ("nginx", "safeline") if waf else ("nginx",))
+        site.producer.name = "app" + str(index)
+        site.var_name = "s_" + str(index)
+        sites.append(site)
+    nginx.__dict__["sites"] = {site._declaration: site for site in sites}
+    files, has_waf_sites = nginx._rendered_site_files
+    server = files["sites/generated.conf"]
+    assert has_waf_sites is waf
+    assert reads == [0, 1]
+    assert "# route0: 10m|10m|first-only" in server
+    assert "# route1: 10m|10m|missing" in server
+    assert 'client_max_body_size "10m";' in server
+
+
 def test_config_values_unused_native_variables_remain_unread_in_full_generation(
         fresh_manager: "ContainerManager", tmp_path: "Path") -> None:
     nginx = fresh_manager.containers["nginx"]

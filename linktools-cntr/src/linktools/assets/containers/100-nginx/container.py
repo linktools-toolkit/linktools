@@ -32,24 +32,28 @@ if TYPE_CHECKING:
 
 
 class _TemplateVariables(Mapping):
-    """Resolve a site's variables only when its native template reads a key."""
+    """Resolve each used variable once per producer for a native render or site group."""
 
     def __init__(self, values: "Mapping[str, Sequence[tuple[Config, Any]]]",
                  conflict: "Callable[[str], None] | None" = None,
-                 selections: "Mapping[str, int] | None" = None) -> None:
+                 selections: "Mapping[str, int] | None" = None,
+                 resolved: "dict[str, list[Any]] | None" = None) -> None:
         self._values = values
         self._conflict = conflict
         self._selections = {} if selections is None else selections
+        self._resolved = {} if resolved is None else resolved
 
     def __getitem__(self, key: str) -> "Any":
         candidates = self._values[key]
-        results = [config.resolve(value) for config, value in candidates]
-        if any(results[0] != value for value in results[1:]):
-            self._conflict(key)
-        return results[self._selections.get(key, 0)]
+        if key not in self._resolved:
+            results = [config.resolve(value) for config, value in candidates]
+            if any(results[0] != value for value in results[1:]):
+                self._conflict(key)
+            self._resolved[key] = results
+        return self._resolved[key][self._selections.get(key, 0)]
 
     def select(self, selections: "Mapping[str, int]") -> "_TemplateVariables":
-        return type(self)({key: self._values[key] for key in selections}, self._conflict, selections)
+        return type(self)({key: self._values[key] for key in selections}, self._conflict, selections, self._resolved)
 
     def __iter__(self) -> "Iterator[str]":
         return iter(self._values)
