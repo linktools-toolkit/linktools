@@ -351,7 +351,9 @@ SafeLine 首次渲染时生成并保存两份独立的内部凭据：Detector、
 Run `ct-cntr config migrate` once before using the new configuration contract.
 It atomically moves persisted keys without resolving providers; conflicting
 values are reported instead of overwritten. Update environment variables and
-profile configuration separately before starting containers.
+profile configuration separately before starting containers. Configuration
+inspection and editing remain available before migration; planning and
+execution reject old keys for installed components.
 
 The canonical boolean keys are `NGINX_HTTPS_ENABLED`, `NGINX_AUTH_ENABLED`,
 `NGINX_WAF_ENABLED`, `NGINX_WILDCARD_DOMAIN_ENABLED`,
@@ -369,7 +371,8 @@ only loaded for the selected provider when needed by an operation. A command
 freezes its DNS credential payload together with the generated build digest.
 `config list` and `config explain` inspect available explicit/static values;
 `config get` resolves the requested value. `config validate` checks stored
-values, irrespective of a higher-priority runtime override.
+value types, irrespective of a higher-priority runtime override; migration
+readiness is checked separately when planning or preparing an operation.
 Invocation environment overrides runtime settings, then persisted values,
 then the process profile defaults (bootstrap storage paths remain separate).
 

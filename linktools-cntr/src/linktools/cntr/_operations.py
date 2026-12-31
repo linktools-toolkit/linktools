@@ -30,7 +30,7 @@ class ComposeOperations:
 
     def select(self, names: "Sequence[str] | None" = None, with_dependencies: bool = False,
                for_start: bool = False, prepare: bool = False) -> ComposeSelection:
-        project = tuple(self.manager.load_installed_config_metadata())
+        project = tuple(self.manager.load_operation_config_metadata())
         if not project:
             from .container import NoContainerInstalledError
             raise NoContainerInstalledError("No container installed")

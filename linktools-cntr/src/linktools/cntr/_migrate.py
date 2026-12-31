@@ -36,8 +36,13 @@ CONFIG_KEY_RENAMES = {
 }
 
 
-CONFIG_CHANGED_KEYS = (*CONFIG_KEY_RENAMES, "DOCKER_TYPE", "CONTAINER_TYPE",
-                       "SERVICE_LOG_DRIVER", "SERVICE_LOG_MAX_SIZE")
+DOCKER_TYPE_KEYS = ("DOCKER_TYPE", "CONTAINER_TYPE")
+COMPOSE_LOGGING_KEYS = ("SERVICE_LOG_DRIVER", "SERVICE_LOG_MAX_SIZE")
+CONFIG_CHANGED_KEYS = {
+    **CONFIG_KEY_RENAMES,
+    **dict.fromkeys(DOCKER_TYPE_KEYS, "DOCKER_SUDO_ENABLED"),
+    **dict.fromkeys(COMPOSE_LOGGING_KEYS, "COMPOSE_LOGGING"),
+}
 
 
 def migrate_config_values(config: Config) -> "dict[str, str]":
@@ -55,14 +60,14 @@ def migrate_config_values(config: Config) -> "dict[str, str]":
             if old in values:
                 move(old, new, values[old])
 
-        for old in ("DOCKER_TYPE", "CONTAINER_TYPE"):
+        for old in DOCKER_TYPE_KEYS:
             if old in values:
                 value = values[old]
                 if value not in ("docker", "docker-rootless"):
                     raise ConfigError("invalid legacy Docker privilege setting: %s" % old)
                 move(old, "DOCKER_SUDO_ENABLED", value == "docker")
 
-        logging_keys = [key for key in ("SERVICE_LOG_DRIVER", "SERVICE_LOG_MAX_SIZE") if key in values]
+        logging_keys = [key for key in COMPOSE_LOGGING_KEYS if key in values]
         if logging_keys:
             logging = {"driver": values.get("SERVICE_LOG_DRIVER", "json-file"),
                        "options": {"max-size": values.get("SERVICE_LOG_MAX_SIZE", "10m")}}

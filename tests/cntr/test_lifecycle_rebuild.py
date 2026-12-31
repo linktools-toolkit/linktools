@@ -185,6 +185,7 @@ def setup_case(tmp_path, groups, running=()):
     manager.containers = {owner.name: owner for owner in owners}
     manager.integration_snapshot = {owner.name: () for owner in owners}
     manager.load_installed_config_metadata = lambda: owners
+    manager.load_operation_config_metadata = lambda: manager.load_installed_config_metadata()
     manager.resolver = SimpleNamespace(resolve_dependencies=lambda selected: selected)
     manager.model = {"services": {name: spec for owner in owners for name, spec in owner.services.items()}}
     state = ProjectRuntimeState("test", tuple(

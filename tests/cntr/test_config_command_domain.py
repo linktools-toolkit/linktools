@@ -127,7 +127,7 @@ def test_validate_checks_raw_persisted_value_under_runtime_override(fresh_manage
         ConfigCommand().on_command_validate()
 
 
-def test_migrate_renamed_configuration_preserves_values(fresh_manager):
+def test_migrate_renamed_configuration_preserves_values(fresh_manager, capsys):
     fresh_manager.config.persist("HOST", "old-host.test")
     fresh_manager.config.remove("DOCKER_SUDO_ENABLED")
     fresh_manager.config.persist("DOCKER_TYPE", "docker-rootless")
@@ -137,10 +137,20 @@ def test_migrate_renamed_configuration_preserves_values(fresh_manager):
     fresh_manager.config.persist("NGINX_AUTH_ENABLE", False)
     fresh_manager.config.persist("NGINX_WAF_ENABLE", True)
     fresh_manager.config.persist("NGINX_ROOT_DOMAIN", "example.test")
+    command = ConfigCommand()
+    command.on_command_list(names=[], show_secret=True)
+    assert "NGINX_AUTH_ENABLE=False" in capsys.readouterr().out
+    command.on_command_get(keys=["NGINX_WAF_ENABLE"], show_secret=True)
+    assert "NGINX_WAF_ENABLE=True" in capsys.readouterr().out
+    command.on_command_explain(key="HOST", as_json=True)
+    assert json.loads(capsys.readouterr().out)["resolved_value"] == "old-host.test"
+    command.on_command_set(configs={"NGINX_ROOT_DOMAIN": "example.test"})
     with pytest.raises(ContainerError, match="Renamed configuration keys"):
-        fresh_manager.load_installed_config_metadata()
-    ConfigCommand().on_command_migrate()
-    fresh_manager.load_installed_config_metadata()
+        fresh_manager.compose_operations.select()
+    with pytest.raises(ContainerError, match="Renamed configuration keys"):
+        fresh_manager.prepare_installed_containers()
+    command.on_command_migrate()
+    fresh_manager.compose_operations.select()
     assert fresh_manager.config.get("CNTR_HOST") == "old-host.test"
     assert fresh_manager.config.get("DOCKER_SUDO_ENABLED") is False
     assert fresh_manager.config.get("COMPOSE_RESTART") == "always"
