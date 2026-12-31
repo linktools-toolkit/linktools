@@ -45,11 +45,11 @@ def fail(config: Config) -> None:
 
 def test_config_values_site_uses_producer_config_without_binding_the_declaration() -> None:
     domain = ConfigRef("DOMAIN")
-    declaration = Nginx.site(domain, proxy=ConfigFormat("http://{host}:8080", host=ConfigRef("HOST")),
+    declaration = Nginx.site(domain, proxy=ConfigFormat("http://{host}:8080", host=ConfigRef("CNTR_HOST")),
                              https=False, auth=False, waf=False,
                              cert_domains=(ConfigFormat("*.{domain}", domain=domain),))
-    first = make_site(make_config(DOMAIN="one.test", HOST="one", NGINX_HTTP_PORT=80), declaration)
-    second = make_site(make_config(DOMAIN="two.test", HOST="two", NGINX_HTTP_PORT=8080), declaration)
+    first = make_site(make_config(DOMAIN="one.test", CNTR_HOST="one", NGINX_HTTP_PORT=80), declaration)
+    second = make_site(make_config(DOMAIN="two.test", CNTR_HOST="two", NGINX_HTTP_PORT=8080), declaration)
     assert first.resolve().public_url == "http://one.test"
     assert second.resolve().public_url == "http://two.test:8080"
     assert first.proxy == "http://one:8080" and second.proxy == "http://two:8080"
@@ -64,8 +64,8 @@ def test_config_values_site_uses_producer_config_without_binding_the_declaration
 def test_config_values_disabled_site_short_circuits_all_other_fields(installed: tuple, domain: object) -> None:
     unused = ConfigLazy(fail)
     declaration = Nginx.site(domain, proxy=unused, template=unused, default_server=unused,
-                             https=unused, auth=unused, waf=unused, cert_domains=unused,
-                             auth_headers=unused, auth_bypass=unused, waf_bypass=unused,
+                             https=unused, auth=Nginx.Auth(enabled=unused, headers=unused, bypass=unused),
+                             waf=Nginx.Waf(enabled=unused, bypass=unused), cert_domains=unused,
                              template_vars={"unused": unused})
     site = make_site(make_config(DOMAIN=""), declaration, installed)
     assert site.resolve() is site
@@ -78,24 +78,25 @@ def test_config_values_disabled_site_short_circuits_all_other_fields(installed: 
 def test_config_values_disabled_auth_waf_do_not_read_globals_or_fields() -> None:
     config = make_config(ENABLE=False)
     declaration = Nginx.site("app.test", proxy="http://app", https=False,
-                             auth=ConfigRef("ENABLE"), waf=ConfigRef("ENABLE"),
-                             auth_headers=ConfigLazy(fail), auth_bypass=ConfigLazy(fail),
-                             waf_bypass=ConfigLazy(fail))
+                             auth=Nginx.Auth(enabled=ConfigRef("ENABLE"), headers=ConfigLazy(fail), bypass=ConfigLazy(fail)),
+                             waf=Nginx.Waf(enabled=ConfigRef("ENABLE"), bypass=ConfigLazy(fail)))
     site = make_site(config, declaration)
     assert site.resolve() is site
     assert site.auth is site.waf is False
     assert dict(site.auth_headers) == {} and site.auth_bypass == site.waf_bypass == ()
 
 
-def test_config_values_site_mapping_and_sequence_normalize_before_validation() -> None:
+def test_config_values_site_mapping_and_sequence_normalize_before_validation(fresh_manager) -> None:
     config = make_config(ENABLE=True, TOKEN="token", BYPASS=r"^/public/",
-                         NGINX_HTTPS_ENABLE=True, NGINX_AUTH_ENABLE=True)
+                         NGINX_HTTPS_ENABLED=True, NGINX_AUTH_ENABLED=True)
     declaration = Nginx.site("app.test", proxy=ConfigRef("OPTIONAL", default=None),
                              template=ConfigLazy(lambda c: "/tmp/app.conf"),
-                             https=ConfigRef("ENABLE"), auth=ConfigRef("ENABLE"), waf=False,
-                             auth_headers=UserDict({"Authorization": ConfigFormat("Bearer {token}", token=ConfigRef("TOKEN"))}),
-                             auth_bypass=(ConfigRef("BYPASS"),))
+                             https=ConfigRef("ENABLE"), waf=False,
+                             auth=Nginx.Auth(enabled=ConfigRef("ENABLE"),
+                                             headers=UserDict({"Authorization": ConfigFormat("Bearer {token}", token=ConfigRef("TOKEN"))}),
+                                             bypass=(ConfigRef("BYPASS"),)))
     site = make_site(config, declaration, ("nginx", "authelia"))
+    site.producer.manager.containers["nginx"] = fresh_manager.containers["nginx"]
     assert site.resolve() is site
     assert dict(site.auth_headers) == {"Authorization": "Bearer token"}
     assert site.auth_bypass == (r"^/public/",)
@@ -132,7 +133,7 @@ def test_config_values_endpoint_keeps_original_reference_and_resolves_current_qu
 @pytest.mark.parametrize("factory,key,disabled", [(load_config_url, "URL", ""), (load_port_url, "PORT", 0),
                                                   (load_port_url, "PORT", 65536)])
 def test_config_values_url_helpers_skip_query_for_empty_or_invalid_base(factory: object, key: str, disabled: object) -> None:
-    config = make_config(HOST=ConfigLazy(fail), **{key: disabled})
+    config = make_config(CNTR_HOST=ConfigLazy(fail), **{key: disabled})
     value = factory(ConfigRef(key, type=str if factory is load_config_url else int,
                               default=None if factory is load_config_url else 0), queries={"secret": ConfigLazy(fail)})
     assert type(value) is ConfigLazy and config.resolve(value) == ""
@@ -144,7 +145,7 @@ def test_config_values_url_helpers_skip_query_for_empty_or_invalid_base(factory:
 ])
 def test_config_values_url_helpers_encode_nested_query_in_current_config(factory: object, key: str,
                                                                         value: object, expected: str) -> None:
-    config = make_config(HOST="host.test", SECRET="a+b &c", **{key: value})
+    config = make_config(CNTR_HOST="host.test", SECRET="a+b &c", **{key: value})
     url = factory(ConfigRef(key, type=str if factory is load_config_url else int,
                               default=None if factory is load_config_url else 0), queries={"secret": ConfigRef("SECRET")})
     assert config.resolve(url) == expected
@@ -239,6 +240,69 @@ def test_config_values_native_template_reads_each_variable_in_its_producer_conte
     assert nginx._render_site_template(site.producer, source, site) == "{{literal}} $host|True|True|0"
 
 
+def test_config_values_native_template_reuses_lazy_value_within_render_only(
+        fresh_manager: "ContainerManager", tmp_path: "Path") -> None:
+    nginx = fresh_manager.containers["nginx"]
+    config = make_config(VALUE="first")
+    reads = []
+
+    def value(c: Config) -> str:
+        result = c.get("VALUE")
+        reads.append(result)
+        return result
+
+    site = make_site(config, Nginx.site("app.test", template_vars={"value": ConfigLazy(value),
+                                                               "unused": ConfigLazy(fail)}))
+    source = tmp_path / "native.conf"
+    source.write_text('{{ template_vars.value }}|{{ template_vars.get("value") }}', encoding="utf-8")
+    assert nginx._render_site_template(site.producer, source, site) == "first|first"
+    assert reads == ["first"]
+    config.set("VALUE", "second")
+    assert nginx._render_site_template(site.producer, source, site) == "second|second"
+    assert reads == ["first", "second"]
+
+
+@pytest.mark.parametrize("waf", [False, True])
+def test_config_values_native_group_variables_reuse_each_producer_resolution(
+        fresh_manager: "ContainerManager", tmp_path: "Path", waf: bool) -> None:
+    nginx = fresh_manager.containers["nginx"]
+    reads = []
+
+    def limit(c: Config) -> str:
+        owner = c.get("OWNER")
+        value = c.get("LIMIT") + reads.count(owner)
+        reads.append(owner)
+        return f"{value}m"
+
+    sites = []
+    for index in range(2):
+        config = make_config(OWNER=index, LIMIT=10, NGINX_HTTP_PORT=80,
+                             NGINX_WAF_ENABLED=waf, NGINX_WAF_PORT=8000,
+                             SAFELINE_ORIGIN_SUBNET_PREFIX="172.29.171")
+        source = tmp_path / (str(index) + ".conf")
+        source.write_text(
+            "# route" + str(index) + ': {{ template_vars.client_max_body_size }}|'
+            '{{ template_vars.get("client_max_body_size") }}|{{ template_vars.get("private", "missing") }}\n'
+            "location /route" + str(index) + " { return 204; }", encoding="utf-8")
+        variables = {"client_max_body_size": ConfigLazy(limit), "unused": ConfigLazy(fail)}
+        if index == 0:
+            variables["private"] = ConfigLazy(lambda c: "first-only")
+        declaration = Nginx.site("app.test", template=source, https=False, waf=waf, auth=False,
+                                 default_server=index == 0, template_vars=variables)
+        site = make_site(config, declaration, ("nginx", "safeline") if waf else ("nginx",))
+        site.producer.name = "app" + str(index)
+        site.var_name = "s_" + str(index)
+        sites.append(site)
+    nginx.__dict__["sites"] = {site._declaration: site for site in sites}
+    files, has_waf_sites = nginx._rendered_site_files
+    server = files["sites/generated.conf"]
+    assert has_waf_sites is waf
+    assert reads == [0, 1]
+    assert "# route0: 10m|10m|first-only" in server
+    assert "# route1: 10m|10m|missing" in server
+    assert 'client_max_body_size "10m";' in server
+
+
 def test_config_values_unused_native_variables_remain_unread_in_full_generation(
         fresh_manager: "ContainerManager", tmp_path: "Path") -> None:
     nginx = fresh_manager.containers["nginx"]
@@ -312,8 +376,8 @@ def test_url_helpers_reuse_inline_fields_and_query_refs_across_configs(
     query = ConfigRef(ConfigField("QUERY", default="first"))
     value = factory(ConfigRef(field, type=str if factory is load_config_url else int,
                                    default=None if factory is load_config_url else 0), "ui", queries={"q": query})
-    one = make_config(HOST="one.test")
-    two = make_config(HOST="two.test", QUERY="second", **{key: second})
+    one = make_config(CNTR_HOST="one.test")
+    two = make_config(CNTR_HOST="two.test", QUERY="second", **{key: second})
     first_result = one.resolve(value)
     assert "one.test" in first_result and first_result.endswith("?q=first")
     assert two.resolve(value) == expected
@@ -324,7 +388,7 @@ def test_url_helpers_reuse_inline_fields_and_query_refs_across_configs(
 
 @pytest.mark.parametrize("deferred", [False, True])
 def test_url_helpers_accept_values_and_resolve_path_https_and_query(deferred: bool) -> None:
-    config = make_config(HOST="host.test", PATH="ui", HTTPS=False, QUERY="a b")
+    config = make_config(CNTR_HOST="host.test", PATH="ui", HTTPS=False, QUERY="a b")
     url = ConfigLazy(lambda config: "https://literal.test/base") if deferred else "https://literal.test/base"
     port = ConfigLazy(lambda config: 8080) if deferred else 8080
     path = ConfigRef("PATH")
@@ -340,7 +404,7 @@ def test_url_helpers_accept_values_and_resolve_path_https_and_query(deferred: bo
 @pytest.mark.parametrize("factory,value", [(load_config_url, None), (load_config_url, ""),
                                            (load_port_url, 0), (load_port_url, -1), (load_port_url, 65536)])
 def test_disabled_url_values_skip_all_dependent_values(factory: object, value: object) -> None:
-    config = make_config(HOST=ConfigLazy(fail))
+    config = make_config(CNTR_HOST=ConfigLazy(fail))
     kwargs = {"https": ConfigLazy(fail)} if factory is load_port_url else {}
     helper = factory(value, ConfigLazy(fail), queries=ConfigLazy(fail), **kwargs)
     assert config.resolve(helper) == ""
@@ -348,7 +412,7 @@ def test_disabled_url_values_skip_all_dependent_values(factory: object, value: o
 
 @pytest.mark.parametrize("raw,expected", [("8080", "https://host.test:8080/ui"), ("bad", ""), (0, "")])
 def test_port_url_explicit_reference_owns_cast_and_default(raw: object, expected: str) -> None:
-    config = make_config(HOST="host.test", PORT=raw)
+    config = make_config(CNTR_HOST="host.test", PORT=raw)
     value = load_port_url(ConfigRef("PORT", type=int, default=0), "ui")
     assert config.resolve(value) == expected
     assert make_config().resolve(load_port_url(ConfigRef("ABSENT", type=int, default=0), ConfigLazy(fail))) == ""
@@ -373,7 +437,7 @@ def test_builtin_port_fields_own_reference_cast_and_default(
         fresh_manager: "ContainerManager", name: str, key: str, default: int) -> None:
     field = ConfigField.coerce(key, fresh_manager.containers[name].fields[key])
     assert field.cast is int and field.default == default
-    config = make_config(HOST="host.test")
+    config = make_config(CNTR_HOST="host.test")
     config.define(field)
     concise = load_port_url(ConfigRef(key), https=False)
     explicit = load_port_url(ConfigRef(key, type=int, default=0), https=False)
@@ -383,3 +447,69 @@ def test_builtin_port_fields_own_reference_cast_and_default(
         config.set(key, raw)
         assert type(config.resolve(ConfigRef(key))) is int
         assert config.resolve(concise) == config.resolve(explicit)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_policy_objects_inherit_global_switch_without_explicit_enabled(enabled: bool) -> None:
+    config = make_config(NGINX_HTTPS_ENABLED=True, NGINX_AUTH_ENABLED=enabled, NGINX_WAF_ENABLED=enabled)
+    declaration = Nginx.site("app.test", proxy="http://app",
+                             auth=Nginx.Auth(bypass=("/auth",)), waf=Nginx.Waf(bypass=("/waf",)))
+    site = make_site(config, declaration, ("nginx", "authelia", "safeline"))
+    assert site.auth is site.waf is enabled
+    assert site.auth_bypass == (("/auth",) if enabled else ())
+    assert site.waf_bypass == (("/waf",) if enabled else ())
+
+
+@pytest.mark.parametrize("values", [(ConfigRef("PATH"),), [ConfigRef("PATH")]])
+def test_site_bypass_resolves_native_collection_once(monkeypatch, values) -> None:
+    config = make_config(PATH=r"^/public/", NGINX_WAF_ENABLED=True)
+    site = make_site(config, Nginx.site("app.test", waf=Nginx.Waf(bypass=values)), ("nginx", "safeline"))
+    calls = []
+    resolve = config.resolve
+
+    def recorded(value):
+        calls.append(value)
+        return resolve(value)
+
+    monkeypatch.setattr(config, "resolve", recorded)
+    assert site.waf_bypass == (r"^/public/",)
+    assert calls.count(r"^/public/") == 1
+
+
+def test_site_rejects_mapping_as_bypass_sequence() -> None:
+    site = make_site(make_config(NGINX_WAF_ENABLED=True),
+                     Nginx.site("app.test", waf=Nginx.Waf(bypass={"^/public/": False})),
+                     ("nginx", "safeline"))
+    with pytest.raises(ContainerError, match="waf.bypass must be a sequence of strings"):
+        site.waf_bypass
+
+
+def test_site_auth_headers_resolve_native_mapping_once(fresh_manager, monkeypatch) -> None:
+    config = make_config(TOKEN="value", NGINX_HTTPS_ENABLED=True, NGINX_AUTH_ENABLED=True)
+    site = make_site(config, Nginx.site("app.test", auth=Nginx.Auth(headers={"Authorization": ConfigRef("TOKEN")})),
+                     ("nginx", "authelia"))
+    site.producer.manager.containers["nginx"] = fresh_manager.containers["nginx"]
+    calls = []
+    resolve = config.resolve
+
+    def recorded(value):
+        calls.append(value)
+        return resolve(value)
+
+    monkeypatch.setattr(config, "resolve", recorded)
+    assert dict(site.auth_headers) == {"Authorization": "value"}
+    assert calls.count("value") == 1
+
+
+def test_site_policy_objects_accept_subclasses() -> None:
+    class Auth(Nginx.Auth):
+        pass
+
+    class Waf(Nginx.Waf):
+        pass
+
+    config = make_config(NGINX_HTTPS_ENABLED=True, NGINX_AUTH_ENABLED=True, NGINX_WAF_ENABLED=True)
+    declaration = Nginx.site("app.test", auth=Auth(bypass=("/auth",)), waf=Waf(bypass=("/waf",)))
+    site = make_site(config, declaration, ("nginx", "authelia", "safeline"))
+    assert site.auth and site.waf
+    assert site.auth_bypass == ("/auth",) and site.waf_bypass == ("/waf",)

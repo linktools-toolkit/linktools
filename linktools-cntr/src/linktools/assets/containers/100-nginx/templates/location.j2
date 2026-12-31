@@ -1,5 +1,5 @@
-{% macro route_authorization() -%}
-{% if route_auth | default(false) -%}
+{% macro route_auth() -%}
+{% if route_level_auth -%}
 {% if site.auth -%}
 set $auth_endpoint_{{ site.var_name }} 0;
 set $auth_proof_{{ site.var_name }} 0;
@@ -17,19 +17,17 @@ auth_request off;
 {% endif -%}
 {% endif -%}
 {%- endmacro %}
-{% macro proxy_headers(overrides=None) -%}
+{% macro _headers(kind, overrides) -%}
 {% if site.auth -%}
 set $auth_proof_{{ site.var_name }} 0;
 {% endif -%}
-{% for name, value in nginx.header_items(site, overrides) -%}
-proxy_set_header {{ nginx.complex_value(name) }} {{ value }};
+{% for name, value in nginx.header_items(site, overrides, kind=kind) -%}
+{{ kind }}_set_header {{ nginx.complex_value(name) }} {{ value }};
 {% endfor -%}
 {%- endmacro %}
+{% macro proxy_headers(overrides=None) -%}
+{{ _headers('proxy', overrides) }}
+{%- endmacro %}
 {% macro grpc_headers(overrides=None) -%}
-{% if site.auth -%}
-set $auth_proof_{{ site.var_name }} 0;
-{% endif -%}
-{% for name, value in nginx.header_items(site, overrides) -%}
-grpc_set_header {{ nginx.complex_value(name) }} {{ value }};
-{% endfor -%}
+{{ _headers('grpc', overrides) }}
 {%- endmacro %}

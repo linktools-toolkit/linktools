@@ -24,7 +24,7 @@ class Container:
 
     def get_config(self, key, **kwargs):
         self.reads.append((key, kwargs))
-        return "host.test" if key == "HOST" else self.value
+        return "host.test" if key == "CNTR_HOST" else self.value
 
 
 def test_config_factory_is_lazy_and_preserves_path_queries():
@@ -59,7 +59,7 @@ def test_valid_port_resolves_host_lazily_and_preserves_boundaries(port):
     assert container.reads == []
     expected_port = "" if port == 443 else ":%s" % port
     assert container.config.resolve(url) == "https://host.test%s/ui?q=a+b" % expected_port
-    assert container.reads == [("PORT", {"type": int, "default": 0}), ("HOST", {"type": str})]
+    assert container.reads == [("PORT", {"type": int, "default": 0}), ("CNTR_HOST", {"type": str})]
 
 
 def test_http_port_factory_retains_literal_template_path():
@@ -206,7 +206,7 @@ def test_url_helpers_reject_multiple_positional_paths(factory):
 def test_url_helpers_single_path_contract(factory, path, expected):
     from linktools.core import DictSource
     config = Config(None, ConfigSchema(), [DictSource({
-        "HOST": "app.test", "PATH": "ui", "PATHS": ["ui", "settings"],
+        "CNTR_HOST": "app.test", "PATH": "ui", "PATHS": ["ui", "settings"],
     })])
     site = ResolvedSite(SimpleNamespace(name="app"), Nginx.site("app.test"), 0)
     site.get_url = lambda default="": "https://app.test"
@@ -245,16 +245,20 @@ def test_url_helpers_invalid_base_skips_whole_path(factory):
 ])
 def test_nginx_inherited_domain_never_qualifies_an_unset_root(root, wildcard, name, nginx_enabled, expected):
     from linktools.core import ConfigField, DictSource
+    from _harness import builtin_container_type
 
     config = Config(None, ConfigSchema(), [DictSource({
         "NGINX_ROOT_DOMAIN": root,
-        "NGINX_WILDCARD_DOMAIN": wildcard,
-        "NGINX_HTTPS_ENABLE": False,
+        "NGINX_WILDCARD_DOMAIN_ENABLED": wildcard,
+        "NGINX_HTTPS_ENABLED": False,
         "NGINX_HTTP_PORT": 8080,
     })])
+    nginx = object.__new__(builtin_container_type("100-nginx"))
+    nginx.enable = nginx_enabled
+    nginx.get_config = config.get
     producer = SimpleNamespace(
         name="app", config=config, get_config=config.get,
-        containers={"nginx": SimpleNamespace(enable=nginx_enabled)},
+        containers={"nginx": nginx},
         manager=SimpleNamespace(integration_snapshot={"nginx"} if nginx_enabled else set()),
     )
     config.schema.define(ConfigField("SITE_DOMAIN", provider=Nginx.domain(producer, name)))
@@ -264,3 +268,9 @@ def test_nginx_inherited_domain_never_qualifies_an_unset_root(root, wildcard, na
     assert site.enabled == bool(expected)
     public_url = "" if expected in ("", "_") else "http://%s:8080" % expected
     assert config.resolve(load_nginx_url(site)) == public_url
+
+
+def test_nginx_url_accepts_unique_producer(fresh_manager):
+    producer = fresh_manager.containers["portainer"]
+    assert producer.config.resolve(load_nginx_url(producer, "ui")) == producer.config.resolve(
+        load_nginx_url(ResolvedSite.find(producer), "ui"))

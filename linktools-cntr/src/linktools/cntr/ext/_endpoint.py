@@ -25,9 +25,8 @@ def endpoint(
         producer: "BaseContainer", *, domain: "str | ConfigValue",
         proxy: "str | ConfigValue | None" = None, template: "PathType | ConfigValue | None" = None,
         https: "bool | ConfigValue | None" = None,
-        waf: "bool | ConfigValue | None" = None, waf_bypass: "Sequence[str | ConfigValue] | ConfigValue" = (),
-        auth: "bool | ConfigValue | None" = None, auth_bypass: "Sequence[str | ConfigValue] | ConfigValue" = (),
-        auth_headers: "Mapping[str, str | ConfigValue] | ConfigValue | None" = None,
+        waf: "Nginx.Waf | bool | ConfigValue | None" = None,
+        auth: "Nginx.Auth | bool | ConfigValue | None" = None,
         cert_domains: "Sequence[str | ConfigValue] | ConfigValue" = (),
         template_vars: "Optional[Mapping[str, Any]]" = None,
         default_server: "bool | ConfigValue" = False,
@@ -41,8 +40,7 @@ def endpoint(
     """
     site = Nginx.site(
         domain, proxy=proxy, template=template, https=https,
-        waf=waf, waf_bypass=waf_bypass, auth=auth, auth_bypass=auth_bypass,
-        auth_headers=auth_headers, cert_domains=cert_domains,
+        waf=waf, auth=auth, cert_domains=cert_domains,
         template_vars=template_vars, default_server=default_server,
     )
     base_url = load_nginx_url(ResolvedSite.find(producer, site))

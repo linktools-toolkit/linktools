@@ -1574,7 +1574,8 @@ class CommandMain:
         except Exception:
             if _debug_enabled(self.command.environ) and is_rich_available():
                 from rich import get_console
-                get_console().print_exception(show_locals=True)
+                # Inspecting frame locals can resolve lazy configuration values.
+                get_console().print_exception()
             else:
                 self.command.logger.error(traceback.format_exc())
             result = 1

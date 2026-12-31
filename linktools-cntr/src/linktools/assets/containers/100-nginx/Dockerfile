@@ -2,7 +2,7 @@
 ARG NGINX_TAG=stable-alpine
 FROM nginx:${NGINX_TAG}
 
-# {% if NGINX_HTTPS_ENABLE %}
+# {% if NGINX_HTTPS_ENABLED %}
 RUN apk --no-cache add openssl socat coreutils util-linux
 RUN curl -fsSL https://github.com/acmesh-official/acme.sh/archive/master.tar.gz -o /tmp/acme.tar.gz && \
     tar -xzf /tmp/acme.tar.gz -C /tmp && \

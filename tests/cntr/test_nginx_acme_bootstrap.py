@@ -22,7 +22,7 @@ def certificate_case(fresh_manager, tmp_path):
     container = fresh_manager.containers["nginx"]
     settings = fresh_manager.config
     settings.set("NGINX_ROOT_DOMAIN", "example.test")
-    settings.set("NGINX_HTTPS_ENABLE", True)
+    settings.set("NGINX_HTTPS_ENABLED", True)
     settings.set("ACME_DNS_API", "dns_cf")
     settings.set("CF_Token", "fake-secret")
     container.__dict__["acme_ssl_domains"] = ["example.test", "*.example.test"]
@@ -178,7 +178,7 @@ def test_builtin_nginx_build_uses_native_arguments(fresh_manager, https):
     from linktools.cntr.runtime.images import ImagePreparer, LocalImage
     container = fresh_manager.containers["nginx"]
     fresh_manager.config.set("NGINX_ROOT_DOMAIN", "example.test")
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", https)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", https)
     fresh_manager.config.set("ACME_DNS_API", "dns_cf")
     container.__dict__["sites"] = {}
     dockerfile = container.docker_file
@@ -217,7 +217,7 @@ def test_nginx_native_defaults_match_explicit_build_fields(fresh_manager, monkey
     import yaml
     container = fresh_manager.containers["nginx"]
     fresh_manager.config.set("NGINX_ROOT_DOMAIN", "example.test")
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", https)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", https)
     fresh_manager.config.set("ACME_DNS_API", "dns_cf")
     container.__dict__["sites"] = {}
     implicit = container.docker_compose
@@ -249,7 +249,7 @@ def test_dns_credential_digest_tracks_only_dns_payload(fresh_manager, monkeypatc
     container = fresh_manager.containers["nginx"]
     config = fresh_manager.config
     config.set("NGINX_ROOT_DOMAIN", "example.test")
-    config.set("NGINX_HTTPS_ENABLE", True)
+    config.set("NGINX_HTTPS_ENABLED", True)
     config.set("ACME_DNS_API", "dns_cf")
     config.set("CF_Token", "test-only-token-one 'quoted'")
     container.__dict__.update(sites={}, _rendered_site_files=({}, False))
@@ -301,7 +301,7 @@ def test_dns_credential_digest_tracks_only_dns_payload(fresh_manager, monkeypatc
 
 def test_http_build_does_not_resolve_dns_credentials(fresh_manager, monkeypatch):
     container = fresh_manager.containers["nginx"]
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", False)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", False)
     container.__dict__["sites"] = {}
 
     def unexpected(_):
@@ -318,7 +318,7 @@ def test_builtin_script_changes_require_explicit_build(fresh_manager, tmp_path, 
     from linktools.cntr.runtime.images import ImagePreparer, LocalImage
     container = fresh_manager.containers["nginx"]
     fresh_manager.config.set("NGINX_ROOT_DOMAIN", "example.test")
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", True)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", True)
     fresh_manager.config.set("ACME_DNS_API", "dns_cf")
     container.__dict__["sites"] = {}
     source = tmp_path / "nginx"
@@ -559,8 +559,9 @@ esac
 @pytest.mark.parametrize("source", ["live", "seed", "empty"])
 def test_build_account_uses_live_storage_without_revision_lookup(fresh_manager, monkeypatch, source):
     container = fresh_manager.containers["nginx"]
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", True)
-    container.__dict__.update(extra_fields={}, _rendered_site_files=({}, False))
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", True)
+    container.__dict__.update(dnsapi={"test": {"env": {}}}, _rendered_site_files=({}, False))
+    fresh_manager.config.set("ACME_DNS_API", "test")
     for name, path in (("live", container.get_app_path("certs", "live", "acme")),
                        ("seed", container.get_app_path("acme"))):
         if source == name or (source == "live" and name == "seed"):
@@ -672,8 +673,8 @@ exit 94
 def test_https_requires_configured_dns_root_before_build(fresh_manager, root):
     nginx = fresh_manager.containers["nginx"]
     fresh_manager.config.set("NGINX_ROOT_DOMAIN", root)
-    fresh_manager.config.set("NGINX_WILDCARD_DOMAIN", False)
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", True)
+    fresh_manager.config.set("NGINX_WILDCARD_DOMAIN_ENABLED", False)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", True)
     with pytest.raises(ConfigError, match="Configure NGINX_ROOT_DOMAIN.*HTTPS"):
         _ = nginx.docker_compose
 
@@ -682,8 +683,8 @@ def test_https_requires_configured_dns_root_before_build(fresh_manager, root):
 def test_http_and_standalone_ldap_do_not_require_dns_root(fresh_manager, root):
     nginx = fresh_manager.containers["nginx"]
     fresh_manager.config.set("NGINX_ROOT_DOMAIN", root)
-    fresh_manager.config.set("NGINX_WILDCARD_DOMAIN", False)
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", False)
+    fresh_manager.config.set("NGINX_WILDCARD_DOMAIN_ENABLED", False)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", False)
     nginx.__dict__["sites"] = {}
     build = nginx.docker_compose["services"]["nginx"]["build"]
     assert build["args"] == {"NGINX_TAG": "stable-alpine"}
@@ -696,7 +697,7 @@ def test_http_and_standalone_ldap_do_not_require_dns_root(fresh_manager, root):
 @pytest.mark.parametrize("san", ["_", "localhost", "127.0.0.1", "*.*.example.test", "https://example.test"])
 def test_invalid_site_certificate_domain_fails_before_build(fresh_manager, san):
     nginx = fresh_manager.containers["nginx"]
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", True)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", True)
     nginx.__dict__["sites"] = {
         "app": SimpleNamespace(enabled=True, https=True, cert_domains=(san,)),
     }
@@ -706,9 +707,35 @@ def test_invalid_site_certificate_domain_fails_before_build(fresh_manager, san):
 
 def test_site_certificate_domains_allow_wildcards_and_empty_entries(fresh_manager):
     nginx = fresh_manager.containers["nginx"]
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", True)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", True)
     nginx.__dict__["sites"] = {
         "app": SimpleNamespace(enabled=True, https=True, cert_domains=("", "*.other.test", "app.other.test")),
         "http": SimpleNamespace(enabled=True, https=False, cert_domains=("_",)),
     }
     assert nginx.acme_ssl_domains == ["example.test", "*.example.test", "*.other.test", "app.other.test"]
+
+
+def test_dns_metadata_discovery_is_pure_and_provider_selection_is_current(fresh_manager, monkeypatch):
+    container = fresh_manager.containers["nginx"]
+    monkeypatch.setattr(container, "get_config", lambda *args, **kwargs: pytest.fail("metadata evaluated config"))
+    container.__dict__.pop("fields", None)
+    container.__dict__.pop("extra_fields", None)
+    container.__dict__["dnsapi"] = {
+        "first": {"env": {"FIRST_KEY": {"required": True}}},
+        "second": {"env": {"SECOND_KEY": {"required": True}}},
+    }
+    assert container.extra_fields["FIRST_KEY"].secret and container.extra_fields["SECOND_KEY"].secret
+    reads = []
+    values = {"NGINX_HTTPS_ENABLED": True, "ACME_DNS_API": "first", "FIRST_KEY": "first", "SECOND_KEY": "second"}
+    def resolve(key, **kwargs):
+        name = key if isinstance(key, str) else key.name
+        reads.append(name)
+        return values[name]
+    monkeypatch.setattr(container, "get_config", resolve)
+    assert container.acme_dns_environment == "export FIRST_KEY=first\n"
+    values["ACME_DNS_API"] = "second"
+    # A new command has a fresh immutable credential payload.
+    container.__dict__.pop("acme_dns_environment")
+    reads.clear()
+    assert container.acme_dns_environment == "export SECOND_KEY=second\n"
+    assert "FIRST_KEY" not in reads

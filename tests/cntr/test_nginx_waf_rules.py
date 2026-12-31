@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from types import SimpleNamespace
+
 from linktools.cntr import ContainerError
 from linktools.errors import ConfigError
 from linktools.cntr.ext import Nginx
@@ -17,9 +19,10 @@ if TYPE_CHECKING:
 
 
 def _render_site(nginx, waf, patterns):
-    site = Nginx.site(
+    site = SimpleNamespace(
         server_name="app.example.test", https=False, waf=waf, auth=False,
-        waf_bypass=patterns,
+        waf_bypass=patterns, auth_bypass=(), auth_headers={}, default_server=False, template_vars={},
+        proxy=None,
     )
     site.var_name = "123"
     return nginx._render_site_template(
@@ -58,9 +61,9 @@ def test_disabled_waf_has_no_bypass_or_internal_origin(fresh_manager):
 @pytest.mark.parametrize("waf_enabled", [True, False])
 def test_authelia_waf_bypass_preserves_auth_and_other_sites(
         fresh_manager: "ContainerManager", waf_enabled: bool) -> None:
-    for key, value in (("NGINX_ROOT_DOMAIN", "example.test"), ("NGINX_WILDCARD_DOMAIN", True),
-                       ("NGINX_WAF_ENABLE", waf_enabled), ("NGINX_HTTPS_ENABLE", True),
-                       ("NGINX_AUTH_ENABLE", True), ("AUTHELIA_ADMIN_AUTH_ENABLE", True)):
+    for key, value in (("NGINX_ROOT_DOMAIN", "example.test"), ("NGINX_WILDCARD_DOMAIN_ENABLED", True),
+                       ("NGINX_WAF_ENABLED", waf_enabled), ("NGINX_HTTPS_ENABLED", True),
+                       ("NGINX_AUTH_ENABLED", True), ("AUTHELIA_ADMIN_AUTH_ENABLED", True)):
         fresh_manager.config.set(key, value)
     nginx = fresh_manager.containers["nginx"]
     site = next(site for site in nginx.sites.values() if site.producer.name == "authelia")
@@ -103,9 +106,9 @@ def test_safeline_private_dns_suffix_is_http_only(fresh_manager: "ContainerManag
         *(name for name in fresh_manager.installed_state.load_names() if name not in ("nginx", "safeline")),
         force=True,
     )
-    for key, value in (("NGINX_ROOT_DOMAIN", "lan"), ("NGINX_WILDCARD_DOMAIN", True),
-                       ("NGINX_WAF_ENABLE", True), ("NGINX_HTTPS_ENABLE", https),
-                       ("NGINX_AUTH_ENABLE", False)):
+    for key, value in (("NGINX_ROOT_DOMAIN", "lan"), ("NGINX_WILDCARD_DOMAIN_ENABLED", True),
+                       ("NGINX_WAF_ENABLED", True), ("NGINX_HTTPS_ENABLED", https),
+                       ("NGINX_AUTH_ENABLED", False)):
         fresh_manager.config.set(key, value)
     nginx = fresh_manager.containers["nginx"]
     if https:

@@ -170,8 +170,8 @@ def test_source_container_context_path_uses_overridden_source_properties(fresh_m
     assert container.get_docker_context_path() == container._source_root / "current" / "unpacked"
 
 
-def test_field_registration_does_not_evaluate_extra_fields(fresh_manager, tmp_path):
-    from linktools.core import ConfigField
+def test_field_registration_declares_extra_fields_without_resolving_providers(fresh_manager, tmp_path):
+    from linktools.core import ConfigField, LazyProvider
     calls = []
 
     class Custom(BaseContainer):
@@ -183,17 +183,16 @@ def test_field_registration_does_not_evaluate_extra_fields(fresh_manager, tmp_pa
         @property
         def extra_fields(self):
             calls.append("extra")
-            return {"EXTRA_FIELD": ConfigField(name="EXTRA_FIELD", cast=int, default=self.get_config("NORMAL_FIELD") + 1)}
+            return {"EXTRA_FIELD": ConfigField(name="EXTRA_FIELD", cast=int,
+                    provider=LazyProvider(lambda r: calls.append("resolve") or r.get("NORMAL_FIELD") + 1))}
 
     container = Custom(fresh_manager, tmp_path, name="999-fields")
     assert container.config is fresh_manager.config
     container.register_fields()
-    assert calls == ["fields"]
-    assert container.get_config("NORMAL_FIELD") == 7
-    field = container.extra_fields["EXTRA_FIELD"]
     assert calls == ["fields", "extra"]
-    assert container.config.schema.get("EXTRA_FIELD") is None
-    assert container.get_config(field) == 8
+    assert container.config.schema.get("EXTRA_FIELD") is not None
+    assert container.get_config("EXTRA_FIELD") == 8
+    assert calls == ["fields", "extra", "resolve"]
 
 
 def test_configuration_names_have_no_legacy_aliases(fresh_manager, tmp_path):

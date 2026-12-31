@@ -11,8 +11,8 @@ from linktools.cntr.ext import Nginx, Authelia, ResolvedSite
 def configure_https_identity(fresh_manager):
     fresh_manager.config.set("NGINX_ROOT_DOMAIN", "example.com")
     fresh_manager.config.set("AUTHELIA_DOMAIN", "sso.example.com")
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", True)
-    fresh_manager.config.set("NGINX_AUTH_ENABLE", True)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", True)
+    fresh_manager.config.set("NGINX_AUTH_ENABLED", True)
 
 
 def test_oidc_client_is_read_only_and_uses_saved_secret(fresh_manager):
@@ -133,7 +133,7 @@ def test_optional_site_url_only_defaults_for_absent_concrete_identity(fresh_mana
 def test_optional_site_url_does_not_swallow_provider_configuration_errors(fresh_manager):
     from linktools.cntr import ContainerError
     authelia = fresh_manager.containers["authelia"]
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", False)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", False)
     site = ResolvedSite(authelia, Nginx.site(
         server_name="sso.example.com", https=True, proxy="http://app"), 0)
     with pytest.raises(ContainerError, match="disabled global capability"):
@@ -147,9 +147,9 @@ def test_optional_site_url_does_not_swallow_provider_configuration_errors(fresh_
 def test_builtin_public_site_declares_https_requirement(fresh_manager, monkeypatch, domain, https, auth, installed):
     from linktools.cntr import ContainerError
     fresh_manager.config.set("AUTHELIA_DOMAIN", domain)
-    fresh_manager.config.set("NGINX_HTTPS_ENABLE", https)
-    fresh_manager.config.set("NGINX_AUTH_ENABLE", auth)
-    fresh_manager.config.set("NGINX_WAF_ENABLE", False)
+    fresh_manager.config.set("NGINX_HTTPS_ENABLED", https)
+    fresh_manager.config.set("NGINX_AUTH_ENABLED", auth)
+    fresh_manager.config.set("NGINX_WAF_ENABLED", False)
     if not installed:
         monkeypatch.setattr(fresh_manager, "integration_snapshot", {
             name: declarations for name, declarations in fresh_manager.integration_snapshot.items()

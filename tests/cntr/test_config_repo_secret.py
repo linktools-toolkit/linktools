@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Repository metadata defines secret fields on the shared manager Config."""
 import logging
+import pytest
 
 import _harness
 
@@ -175,26 +176,30 @@ def test_validate_uses_repo_field_secret_and_never_prints_it(monkeypatch, tmp_pa
     assert _SECRET_VALUE not in out
 
 
-# Per-repository Config isolation, and the field-ownership/collision checks
-# that used to guard it, were both intentionally removed: every container
-# (builtin or third-party) now shares one Config/schema outright, and
-# ConfigSchema.define() always succeeds, replacing whatever definition (if
-# any) previously held that field name. Two repos declaring the SAME field
-# name with different specs therefore no longer raises -- the
-# later-registered definition simply wins.
-def test_two_repos_disagreeing_on_a_field_spec_last_registered_wins(tmp_path):
-    repo_a = _repo_with_port_field(tmp_path, "repo_a", "ConfigField(secret=True)")
-    repo_b = _repo_with_port_field(tmp_path, "repo_b", "ConfigField(secret=False)")
+def test_shared_fields_follow_registration_order(tmp_path):
+    from linktools.core import ConfigField, PromptProvider
 
+    repo_a = _repo_with_port_field(tmp_path, "repo_a", "ConfigField(default=8000, secret=True)")
+    repo_b = _repo_with_port_field(tmp_path, "repo_b", "ConfigField(default=9000, secret=False)")
     manager = _fresh_standalone_manager(tmp_path)
     manager.repos.add(str(repo_a))
     manager.repos.add(str(repo_b))
     manager.installed_state.add("repo_a", "repo_b")
-
     manager.prepare_installed_containers()
-    field = manager.config.schema.get("PORT")
-    assert field is not None
-    assert field.secret in (True, False)
+    first, second = manager.containers["repo_a"], manager.containers["repo_b"]
+    first.register_fields()
+    assert manager.config.get("PORT") == 8000
+    assert manager.config.schema.get("PORT").secret is True
+    second.register_fields()
+    assert manager.config.get("PORT") == 9000
+    assert manager.config.schema.get("PORT").secret is False
+
+    # Independent equivalent providers are equally valid declarations.
+    a = ConfigField("PORT", provider=PromptProvider(cached=True))
+    b = ConfigField("PORT", provider=PromptProvider(cached=True))
+    first.register_dynamic_config_field(a)
+    second.register_dynamic_config_field(b)
+    assert manager.config.schema.get("PORT") is b
 
 
 def _plain_repo(tmp_path, name):
@@ -229,12 +234,12 @@ def test_get_stays_single_target_for_plain_manager_key_with_multiple_repos(monke
     from linktools.cntr.commands.config import ConfigCommand
 
     manager = _install_two_plain_repos(tmp_path)
-    manager.config.persist("HOST", "10.0.0.5")
+    manager.config.persist("CNTR_HOST", "10.0.0.5")
     monkeypatch.setattr(cntr_shared, "manager", manager)
 
-    ConfigCommand().on_command_get(keys=["HOST"], show_secret=True)
+    ConfigCommand().on_command_get(keys=["CNTR_HOST"], show_secret=True)
     out = capsys.readouterr().out.strip().splitlines()
-    assert out == ["HOST=10.0.0.5"]
+    assert out == ["CNTR_HOST=10.0.0.5"]
 
 
 def test_explain_stays_single_target_for_plain_manager_key_with_multiple_repos(monkeypatch, tmp_path, capsys):
@@ -244,10 +249,10 @@ def test_explain_stays_single_target_for_plain_manager_key_with_multiple_repos(m
     from linktools.cntr.commands.config import ConfigCommand
 
     manager = _install_two_plain_repos(tmp_path)
-    manager.config.persist("HOST", "10.0.0.5")
+    manager.config.persist("CNTR_HOST", "10.0.0.5")
     monkeypatch.setattr(cntr_shared, "manager", manager)
 
-    ConfigCommand().on_command_explain(key="HOST", as_json=True)
+    ConfigCommand().on_command_explain(key="CNTR_HOST", as_json=True)
     info = json.loads(capsys.readouterr().out)
     assert "targets" not in info
     assert info["resolved_value"] == "10.0.0.5"
@@ -256,7 +261,7 @@ def test_explain_stays_single_target_for_plain_manager_key_with_multiple_repos(m
 def test_set_get_explain_validate_work_before_any_container_is_installed(monkeypatch, tmp_path, capsys):
     """`prepare_installed_containers()` raises when nothing is installed
     yet -- set/get/explain/validate must still work against Manager Config
-    alone (e.g. setting HOST as one of the very first commands run on a
+    alone (e.g. setting CNTR_HOST as one of the very first commands run on a
     fresh install, before any repository/container has ever been added)."""
     import json
 
@@ -266,12 +271,12 @@ def test_set_get_explain_validate_work_before_any_container_is_installed(monkeyp
     manager = _fresh_standalone_manager(tmp_path)
     monkeypatch.setattr(cntr_shared, "manager", manager)
 
-    ConfigCommand().on_command_set(configs={"HOST": "10.0.0.5"})
-    ConfigCommand().on_command_get(keys=["HOST"], show_secret=True)
+    ConfigCommand().on_command_set(configs={"CNTR_HOST": "10.0.0.5"})
+    ConfigCommand().on_command_get(keys=["CNTR_HOST"], show_secret=True)
     out = capsys.readouterr().out.strip().splitlines()
-    assert out == ["HOST=10.0.0.5"]
+    assert out == ["CNTR_HOST=10.0.0.5"]
 
-    ConfigCommand().on_command_explain(key="HOST", as_json=True)
+    ConfigCommand().on_command_explain(key="CNTR_HOST", as_json=True)
     info = json.loads(capsys.readouterr().out)
     assert info["resolved_value"] == "10.0.0.5"
 

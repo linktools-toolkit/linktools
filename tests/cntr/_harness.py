@@ -150,12 +150,13 @@ def make_manager(data_path, temp_path, name: str = "aio"):
     manager.prepare_installed_containers()
     # Read-only plans require configured inputs; preparation does not render
     # Dockerfiles or freeze integration snapshots just to populate defaults.
-    for key in ("DOCKER_USER", "DOCKER_TYPE", "DOCKER_APP_PATH", "DOCKER_USER_DATA_PATH",
-                "NGINX_ROOT_DOMAIN", "NGINX_HTTP_PORT", "NGINX_HTTPS_ENABLE", "ACME_DNS_API",
+    for key in ("DOCKER_USER", "DOCKER_SUDO_ENABLED", "DOCKER_APP_PATH", "DOCKER_USER_DATA_PATH",
+                "NGINX_ROOT_DOMAIN", "NGINX_HTTP_PORT", "NGINX_HTTPS_ENABLED", "ACME_DNS_API",
                 "LLDAP_ADMIN_PASSWORD"):
         manager.config.get(key)
-    for field in manager.containers["nginx"].extra_fields.values():
-        manager.containers["nginx"].get_config(field)
+    nginx = manager.containers["nginx"]
+    for key in nginx.dnsapi[manager.config.get("ACME_DNS_API")].get("env", {}):
+        nginx.get_config(key)
     return manager
 
 
@@ -187,8 +188,8 @@ def _scrub_pairs(manager):
 def configure_builtin_snapshot(manager: "ContainerManager") -> None:
     """Seed the complete public identity required by native config snapshots."""
     manager.config.set("NGINX_ROOT_DOMAIN", "example.test")
-    manager.config.set("NGINX_WILDCARD_DOMAIN", True)
-    manager.config.set("NGINX_HTTPS_ENABLE", True)
+    manager.config.set("NGINX_WILDCARD_DOMAIN_ENABLED", True)
+    manager.config.set("NGINX_HTTPS_ENABLED", True)
     manager.config.set("AUTHELIA_OIDC_CLIENT_SECRET", "snapshot-oidc-secret")
     manager.config.set("SAFELINE_DETECTOR_MGMT_TOKEN", "TEST-detector-token")
     manager.config.set("SAFELINE_MGT_INTERNAL_TOKEN", "TEST-management-token")
@@ -197,7 +198,7 @@ def configure_builtin_snapshot(manager: "ContainerManager") -> None:
 def configure_builtin_inputs(manager: "ContainerManager") -> None:
     """Configure installed consumers before read-only model construction."""
     configure_builtin_snapshot(manager)
-    manager.config.set("HOST", "host.example.test")
+    manager.config.set("CNTR_HOST", "host.example.test")
 
 
 def normalize_compose(data, manager) -> str:

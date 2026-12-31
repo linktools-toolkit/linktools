@@ -25,21 +25,21 @@ class Container(BaseContainer):
     @cached_property
     def fields(self) -> "dict[str, Any]":
         return dict(
-            # NGINX_WILDCARD_DOMAIN is owned by the nginx container (its own
+            # NGINX_WILDCARD_DOMAIN_ENABLED is owned by the nginx container (its own
             # `fields` declares the field's cast/provider/default); this
             # container must not redeclare it with a different default.
             FLARE_TAG="latest",
             FLARE_DOMAIN=Nginx.domain(self, ""),
             FLARE_PORT=ConfigField(cast=int, default=5000),
-            FLARE_AUTH_ENABLE=ConfigField(cast=bool, default=True),
-            FLARE_LOGIN_ENABLE=ConfigField(cast=bool, default=False),
+            FLARE_AUTH_ENABLED=ConfigField(cast=bool, default=True),
+            FLARE_LOGIN_ENABLED=ConfigField(cast=bool, default=False),
             FLARE_USER=ConfigField.chain(
                 LazyProvider(lambda r: self._prompt_flare_user(r), cached=True),
                 default="",
             ),
             FLARE_PASSWORD=ConfigField.chain(
                 LazyProvider(lambda r: self._prompt_flare_password(r), cached=True),
-                default="",
+                default="", secret=True,
             ),
         )
 
@@ -49,14 +49,14 @@ class Container(BaseContainer):
         # ever persisting it -- a plain cached=True here would otherwise
         # permanently cache "" the first time this resolves while login
         # happens to be off, and never prompt again once it's enabled.
-        if not r.get("FLARE_LOGIN_ENABLE"):
-            raise ConfigNotFoundError("FLARE_LOGIN_ENABLE is disabled")
+        if not r.get("FLARE_LOGIN_ENABLED"):
+            raise ConfigNotFoundError("FLARE_LOGIN_ENABLED is disabled")
         return prompt("FLARE_USER", default="admin")
 
     def _prompt_flare_password(self, r):
-        if not r.get("FLARE_LOGIN_ENABLE"):
-            raise ConfigNotFoundError("FLARE_LOGIN_ENABLE is disabled")
-        return prompt("FLARE_PASSWORD")
+        if not r.get("FLARE_LOGIN_ENABLED"):
+            raise ConfigNotFoundError("FLARE_LOGIN_ENABLED is disabled")
+        return prompt("FLARE_PASSWORD", password=True)
 
     @cached_property
     def integrations(self) -> "Integrations":
@@ -64,8 +64,10 @@ class Container(BaseContainer):
             self,
             domain=ConfigRef("FLARE_DOMAIN"),
             proxy="http://flare:5005",
-            auth=ConfigLazy(lambda config: None if config.get("FLARE_AUTH_ENABLE") else False),
-            auth_bypass=(r"\.(css|js)$",),
+            auth=Nginx.Auth(
+                enabled=ConfigLazy(lambda config: None if config.get("FLARE_AUTH_ENABLED") else False),
+                bypass=(r"\.(css|js)$",),
+            ),
             extensions=[
                 Flare.container(
                     "Flare",

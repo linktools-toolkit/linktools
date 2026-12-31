@@ -240,7 +240,7 @@ async def test_official_terminal_hook_uses_committed_receipt(state: Persistence,
     bridge = _bridge(state)
     store = RuntimeStepStore(InMemoryStepStore(), bridge)
     capability = StepPersistence(store=store, run_id="run")
-    context = tool_run_context()
+    context = tool_run_context().with_capability_state().attributed_to(capability)
     call = ToolCallPart("create", {"count": 3}, tool_call_id="call")
     definition = ToolDefinition(name="create")
     await capability.before_tool_execute(context, call=call, tool_def=definition, args={"count": 3})

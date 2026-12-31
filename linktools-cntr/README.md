@@ -72,12 +72,12 @@ linktools-cntr 内置了常用容器定义，开箱即用：
 
 | 参数 | 类型 | 默认值 | 描述 |
 |------|------|--------|------|
-| `CONTAINER_TYPE` | str | — | 容器运行时：`docker` / `docker-rootless` |
+| `DOCKER_SUDO_ENABLED` | bool | `true` | 在需要时使用 sudo 执行 Docker 命令 |
 | `DOCKER_USER` | str | 当前用户 | 部分 rootless 容器使用此用户权限运行 |
 | `DOCKER_HOST` | str | `/var/run/docker.sock` | Docker Daemon 地址 |
 | `DOCKER_APP_PATH` | str | `~/.linktools/data/container/app` | 容器数据持久化目录（建议置于 SSD） |
 | `DOCKER_APP_DATA_PATH` | str | 默认同`DOCKER_APP_PATH` | 不频繁读写的持久化目录（可置于 HDD） |
-| `HOST` | str | 当前局域网 IP | 宿主机 IP 地址 |
+| `CNTR_HOST` | str | 当前局域网 IP | 宿主机 IP 地址 |
 
 ## 常用命令
 
@@ -345,3 +345,38 @@ SafeLine 首次渲染时生成并保存两份独立的内部凭据：Detector、
 `SAFELINE_MGT_INTERNAL_TOKEN`。它们不使用网页 API Token。升级时用更新后的 Compose
 重建相关 SafeLine 容器，单纯重启不会更新容器环境。
 详见 [网络与回源契约](docs/integrations.md#nginx-and-safeline-networks)。
+
+### Configuration contract
+
+Use the canonical configuration keys in persisted settings, profiles and environment variables.
+
+The canonical boolean keys are `NGINX_HTTPS_ENABLED`, `NGINX_AUTH_ENABLED`,
+`NGINX_WAF_ENABLED`, `NGINX_WILDCARD_DOMAIN_ENABLED`,
+`AUTHELIA_ADMIN_AUTH_ENABLED`, `SAFELINE_AUTH_ENABLED`,
+`PORTAINER_AUTH_ENABLED`, `FLARE_AUTH_ENABLED` and `FLARE_LOGIN_ENABLED`.
+The advertised direct-access host is `CNTR_HOST`, distinct from native `DOCKER_HOST`. Service declarations retain
+`auth=True/False/None` and `waf=True/False/None`; for additional policy
+parameters use `Nginx.Auth(enabled=..., bypass=..., headers=...)` or
+`Nginx.Waf(enabled=..., bypass=...)`. The policy objects default to inheritance (None); only explicitly request True/False when needed.
+Existing native application environment variable names are unaffected.
+
+`fields` and `extra_fields` declare configuration metadata without resolving
+providers. Optional ACME provider credentials remain in `extra_fields` and are
+only loaded for the selected provider when needed by an operation. A command
+freezes its DNS credential payload together with the generated build digest.
+`config list` and `config explain` inspect available explicit/static values;
+`config get` resolves the requested value. `config validate` checks stored
+value types, irrespective of a higher-priority runtime override.
+Invocation environment overrides runtime settings, then persisted values,
+then the process profile defaults (bootstrap storage paths remain separate).
+
+
+Consumers use the resolved endpoint URL; the root index URL derives from actual
+HTTPS policy and listener ports unless `NGINX_INDEX_URL` is explicitly set.
+
+
+`DOCKER_SUDO_ENABLED` controls whether Docker commands request sudo on macOS
+and Linux when the current user is not root; it does not describe the daemon's rootless mode. The
+runtime backend is always Docker and its status identifies it as such.
+`COMPOSE_RESTART` and `COMPOSE_LOGGING` use the native Compose value shape;
+an explicitly supplied service restart or logging configuration wins.

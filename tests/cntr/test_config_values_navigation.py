@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 class _Config(Config):
     def __init__(self, **values: "Any") -> None:
         super().__init__(None, ConfigSchema(), [RuntimeOverrideSource()])
-        defaults = {"NGINX_AUTH_ENABLE": True, "NGINX_HTTPS_ENABLE": True,
+        defaults = {"NGINX_AUTH_ENABLED": True, "NGINX_HTTPS_ENABLED": True,
                     "NGINX_HTTPS_PORT": 443, "AUTHELIA_MIN_AUTH_LEVEL": 2}
         defaults.update(values)
         for key, value in defaults.items():
@@ -90,7 +90,7 @@ def test_builtin_navigation_declarations_do_not_read_auth_configuration(builtin:
     container.get_source_path = lambda *args: "/templates/nginx.conf"
     declarations = tuple(Integration.iter_declarations(container.integrations))
     assert isinstance(declarations[0].server_name, ConfigRef)
-    assert isinstance(declarations[0].auth, ConfigLazy)
+    assert isinstance(declarations[0].auth.enabled, ConfigLazy)
 
 
 def test_flare_shared_declaration_uses_each_producer_config() -> None:

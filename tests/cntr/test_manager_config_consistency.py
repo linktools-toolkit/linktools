@@ -36,17 +36,17 @@ def test_debug_defaults_to_environ_debug_when_unset(fresh_manager, monkeypatch):
 
 # -- P2-06: config-derived properties must not go stale within a process ----
 
-def test_container_type_reflects_a_runtime_override_immediately(fresh_manager):
-    before = fresh_manager.container_type
-    fresh_manager.config.set("DOCKER_TYPE", "docker-rootless")
-    assert fresh_manager.container_type == "docker-rootless"
-    assert fresh_manager.container_type != before or before == "docker-rootless"
+def test_docker_sudo_reflects_a_runtime_override_immediately(fresh_manager):
+    before = fresh_manager.docker_sudo_enabled
+    fresh_manager.config.set("DOCKER_SUDO_ENABLED", False)
+    assert fresh_manager.docker_sudo_enabled is False
+    assert fresh_manager.docker_sudo_enabled != before or before is False
 
 
 def test_host_reflects_a_runtime_override_immediately(fresh_manager):
-    fresh_manager.config.set("HOST", "first.example.com")
+    fresh_manager.config.set("CNTR_HOST", "first.example.com")
     assert fresh_manager.host == "first.example.com"
-    fresh_manager.config.set("HOST", "second.example.com")
+    fresh_manager.config.set("CNTR_HOST", "second.example.com")
     assert fresh_manager.host == "second.example.com"
 
 

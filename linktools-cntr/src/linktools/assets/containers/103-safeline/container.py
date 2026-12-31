@@ -28,14 +28,14 @@ class Container(BaseContainer):
             SAFELINE_TAG="latest",
             SAFELINE_IMAGE_PREFIX="chaitin",
             SAFELINE_DOMAIN=Nginx.domain(self),
-            SAFELINE_AUTH_ENABLE=ConfigField(cast=bool, default=True),
-            SAFELINE_POSTGRES_PASSWORD="Pg-pAssw0rd",
+            SAFELINE_AUTH_ENABLED=ConfigField(cast=bool, default=True),
+            SAFELINE_POSTGRES_PASSWORD=ConfigField(default="Pg-pAssw0rd", secret=True),
             SAFELINE_SUBNET_PREFIX="172.22.222",
             SAFELINE_ORIGIN_SUBNET_PREFIX="172.22.223",
             SAFELINE_ARCH_SUFFIX="",
             SAFELINE_REGION="",
             SAFELINE_PORT=ConfigField(cast=int, default=9200),
-            SAFELINE_API_TOKEN="",
+            SAFELINE_API_TOKEN=ConfigField(default="", secret=True),
             SAFELINE_DETECTOR_MGMT_TOKEN=ConfigField(
                 secret=True, provider=LazyProvider(lambda r: token_hex(32), cached=True),
             ),
@@ -50,11 +50,11 @@ class Container(BaseContainer):
             self,
             domain=ConfigRef("SAFELINE_DOMAIN"),
             proxy="https://safeline-mgt:1443",
-            auth=ConfigLazy(lambda config: None if config.get("SAFELINE_AUTH_ENABLE") else False),
-            auth_bypass=(r"\.(css|js)$",),
-            auth_headers={
-                "X-SLCE-API-TOKEN": ConfigRef("SAFELINE_API_TOKEN"),
-            },
+            auth=Nginx.Auth(
+                enabled=ConfigLazy(lambda config: None if config.get("SAFELINE_AUTH_ENABLED") else False),
+                bypass=(r"\.(css|js)$",),
+                headers={"X-SLCE-API-TOKEN": ConfigRef("SAFELINE_API_TOKEN")},
+            ),
             extensions=[
                 Flare.links(
                     Flare.public(),

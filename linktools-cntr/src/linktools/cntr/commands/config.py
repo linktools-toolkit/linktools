@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 from linktools.cli import BaseCommandGroup, CommandParser, subcommand, subcommand_argument
 from linktools.cli.argparse import KeyValueAction, LazyChoices
-from linktools.core import ConfigField, redact_config_value
+from linktools.core import Config, redact_config_value
 from linktools.errors import ConfigNotFoundError
 from ..container import ContainerError
 from . import _shared
@@ -27,13 +27,13 @@ class ConfigCommand(BaseCommandGroup):
         _shared.manager.load_installed_config_metadata()
         config = _shared.manager.config
         # Validate the entire batch before the single atomic store write.
-        for key, value in configs.items():
-            config.validate_value(key, value)
+        with Config.read_only_resolution():
+            values = {key: config.validate_value(key, value) for key, value in configs.items()}
         config.persist_many(configs)
 
         for key in sorted(configs):
-            shown = redact_config_value(config.schema.get(key), config.get(key))
-            self.logger.info(f"{key}: {shown}")
+            shown = redact_config_value(config.schema.get(key), values[key])
+            self.logger.info(f"{key}: {config.cast(shown, type=str)}")
 
     @subcommand("unset", order=CONFIG_COMMAND_ORDER["unset"], help="remove container configs")
     @subcommand_argument("configs", action=KeyValueAction, metavar="KEY", nargs="+", help="container config keys")
@@ -60,22 +60,23 @@ class ConfigCommand(BaseCommandGroup):
         keys = set()
         for container in target_containers:
             keys.update(container.fields)
-            keys.update(container.extra_fields)
+            with Config.read_only_resolution():
+                keys.update(container.extra_fields)
         if not names:
-            keys.update(key for key, value in manager.fields.items() if not isinstance(value, ConfigField))
+            keys.update(manager.fields)
             # Unconfigured manager fields may prompt, so only include persisted extras.
             keys.update(config.persisted_keys())
 
         for key in sorted(keys):
             try:
-                value = config.get(key)
+                value = config.peek(key)
             except ConfigNotFoundError:
                 continue
             if show_secret:
-                print(f"{key}={value}")
+                print(f"{key}={config.cast(value, type=str)}")
             else:
                 shown = redact_config_value(config.schema.get(key), value)
-                self.logger.info(f"{key}={shown}")
+                self.logger.info(f"{key}={config.cast(shown, type=str)}")
 
     @subcommand("get", order=CONFIG_COMMAND_ORDER["get"], help="read one or more resolved config values")
     @subcommand_argument("keys", metavar="KEY", nargs="+", help="config key(s)")
@@ -87,10 +88,10 @@ class ConfigCommand(BaseCommandGroup):
         for key in keys:
             value = config.get(key)
             if show_secret:
-                print(f"{key}={value}")
+                print(f"{key}={config.cast(value, type=str)}")
             else:
                 shown = redact_config_value(config.schema.get(key), value)
-                self.logger.info(f"{key}={shown}")
+                self.logger.info(f"{key}={config.cast(shown, type=str)}")
 
     @subcommand("explain", order=CONFIG_COMMAND_ORDER["explain"],
                help="show a value's resolved source, default, persisted state and sensitivity")
@@ -116,7 +117,8 @@ class ConfigCommand(BaseCommandGroup):
         # Do not resolve schema-only fields that nobody has configured yet.
         for key in config.persisted_keys():
             try:
-                config.get(key)
+                with Config.read_only_resolution():
+                    config.validate_value(key, config.persisted_value(key))
             except Exception as exc:  # noqa: BLE001 - report every invalid key
                 errors.append(dict(key=key, error=str(exc)))
 

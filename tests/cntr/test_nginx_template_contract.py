@@ -23,9 +23,9 @@ if TYPE_CHECKING:
 
 def make_site(**kwargs):
     values = dict(server_name="app.example.test", https=True, waf=True, auth=True,
-                  proxy="http://app:8080", auth_headers={"Authorization": 'Bearer "$host"'})
+                  proxy="http://app:8080", auth_bypass=(), waf_bypass=(), default_server=False, template_vars={}, auth_headers={"Authorization": 'Bearer "$host"'})
     values.update(kwargs)
-    site = Nginx.site(**values)
+    site = SimpleNamespace(**values)
     site.key = "web"
     site.var_name = "s_test"
     return site
@@ -34,9 +34,9 @@ def make_site(**kwargs):
 def prepared_config(nginx):
     """Render the immutable inputs consumed by the current Nginx lifecycle."""
     files, waf = nginx._rendered_site_files
-    root = SimpleNamespace(template_vars={"waf": waf, "site_files": tuple(files)})
+    root = SimpleNamespace(template_vars={})
     rendered = nginx._render_site_template(
-        nginx, nginx.get_source_path("templates", "nginx.conf"), root)
+        nginx, nginx.get_source_path("templates", "nginx.conf"), root, has_waf_sites=waf, site_files=tuple(files))
     return dict(files, **{"nginx.conf": rendered})
 
 
@@ -54,7 +54,7 @@ def test_waf_forwarding_and_origin_trust_use_only_tengine_peer(fresh_manager):
 def test_header_macros_merge_case_insensitively_and_preserve_native_values(fresh_manager, tmp_path):
     nginx = fresh_manager.containers["nginx"]
     source = tmp_path / "business.conf"
-    source.write_text('''{% from "nginx/headers.j2" import proxy_headers, grpc_headers with context %}
+    source.write_text('''{% from "nginx/location.j2" import proxy_headers, grpc_headers with context %}
 {{ proxy_headers({"host": "$native_host", "Origin": "https://$original_host/a\\\\b"}) }}
 {{ grpc_headers({"Forwarded": "for=$original_client_ip"}) }}''')
     rendered = nginx._render_site_template(nginx, source, make_site())
@@ -62,10 +62,26 @@ def test_header_macros_merge_case_insensitively_and_preserve_native_values(fresh
     assert 'proxy_set_header "Host" ' not in rendered
     assert 'proxy_set_header "host" "$native_host";' in rendered
     assert 'grpc_set_header "Forwarded" "for=$original_client_ip";' in rendered
+    assert 'proxy_set_header "Connection" "$connection_upgrade";' in rendered
+    assert 'proxy_set_header "Upgrade" "$http_upgrade";' in rendered
+    assert 'grpc_set_header "Connection" "";' in rendered
+    assert 'grpc_set_header "Upgrade" "";' in rendered
     for name in ("Scheme", "Host", "URI", "Method", "Client-IP"):
         assert 'proxy_set_header "X-Proxy-Original-' + name + '" "";' in rendered
     assert 'proxy_set_header "X-Forwarded-For" "$original_client_ip";' in rendered
     assert 'proxy_set_header "Forwarded" "";' in rendered
+
+
+def test_grpc_headers_preserve_explicit_case_insensitive_overrides(fresh_manager, tmp_path):
+    nginx = fresh_manager.containers["nginx"]
+    source = tmp_path / "grpc.conf"
+    source.write_text('''{% from "nginx/location.j2" import grpc_headers with context %}
+{{ grpc_headers({"connection": "$custom_connection", "upgrade": None}) }}''')
+    rendered = nginx._render_site_template(nginx, source, make_site())
+    assert 'grpc_set_header "connection" "$custom_connection";' in rendered
+    assert 'grpc_set_header "upgrade" "";' in rendered
+    assert 'grpc_set_header "Connection" ' not in rendered
+    assert 'grpc_set_header "Upgrade" ' not in rendered
 
 
 @pytest.mark.parametrize("overrides", [
@@ -94,8 +110,7 @@ def test_auth_maps_require_exact_success_without_regex_capture_side_effects(fres
 def test_auth_status_regex_is_shared_and_only_bound_from_subrequests(fresh_manager):
     nginx = fresh_manager.containers["nginx"]
     source = nginx.get_source_path("templates", "nginx.conf")
-    root = nginx._render_site_template(nginx, source, SimpleNamespace(
-        template_vars={"waf": False, "site_files": ()}))
+    root = nginx._render_site_template(nginx, source, SimpleNamespace(template_vars={}), has_waf_sites=False)
     assert root.count("map $upstream_status $auth_response_success") == 1
     status_map = root.split("map $upstream_status $auth_response_success", 1)[1].split("}", 1)[0]
     assert "volatile;" in status_map
@@ -111,7 +126,7 @@ def test_header_names_are_quoted_and_auth_data_is_not_reinterpreted(fresh_manage
     nginx = fresh_manager.containers["nginx"]
     site = make_site(auth_headers={"#Odd": "{{not_jinja}} $value"})
     source = tmp_path / "business.conf"
-    source.write_text('{% from "nginx/headers.j2" import proxy_headers with context %}{{ proxy_headers() }}')
+    source.write_text('{% from "nginx/location.j2" import proxy_headers with context %}{{ proxy_headers() }}')
     assert 'proxy_set_header "#Odd" ' in nginx._render_site_template(nginx, source, site)
     maps = nginx._render_site_template(nginx, nginx.get_source_path("templates", "maps.conf"), site)
     assert "{{not_jinja}} ${literal_dollar}value" in maps
@@ -125,7 +140,7 @@ def test_namespaced_single_pass_includes_comments_raw_and_literal_values(fresh_m
     source.write_text('''# {{ template_vars.comment }}
 {% include "local/headers.j2" %}
 {% include "local/child.conf" %}
-{% from "nginx/headers.j2" import proxy_headers with context %}{{ proxy_headers() }}
+{% from "nginx/location.j2" import proxy_headers with context %}{{ proxy_headers() }}
 {% raw %}{{port}}{% endraw %}''')
     rendered = nginx._render_site_template(nginx, source, make_site(template_vars={
         "comment": "evaluated", "literal": "{{unexpanded}} $native",
@@ -273,9 +288,9 @@ def test_shared_hostname_routes_merge_with_independent_auth_maps(fresh_manager, 
     api_template.write_text("location /api { return 204; }")
     web_template.write_text("location /web { return 204; }")
     api = generation_site(nginx, "api", template=api_template, https=True,
-                          auth=True, auth_bypass=(r"^/public/",))
+                          auth=Nginx.Auth(enabled=True, bypass=(r"^/public/",)))
     web = generation_site(nginx, "web", template=web_template, https=True,
-                          auth=True, auth_bypass=(r"^/public/",))
+                          auth=Nginx.Auth(enabled=True, bypass=(r"^/public/",)))
     nginx.__dict__["sites"] = {site._declaration: site for site in (api, web)}
     files = prepared_config(nginx)
     servers = [value for name, value in files.items() if name.startswith("sites/")]
@@ -290,22 +305,65 @@ def test_shared_hostname_routes_merge_with_independent_auth_maps(fresh_manager, 
         assert "auth_request_set $auth_success_" + site.var_name in server
 
 
+def test_site_auth_headers_validated_once_for_maps_and_locations(fresh_manager, tmp_path, monkeypatch):
+    nginx = fresh_manager.containers["nginx"]
+    source = tmp_path / "site.conf"
+    source.write_text(
+        '{% from "nginx/location.j2" import proxy_headers, grpc_headers with context %}'
+        'location /http { {{ proxy_headers() }} proxy_pass http://app:8080; }'
+        'location /grpc { {{ grpc_headers() }} grpc_pass grpc://app:8081; }')
+    site = generation_site(nginx, template=source, https=True,
+                           auth=Nginx.Auth(enabled=True, headers={"Z-Role": "trusted", "Authorization": "Bearer token"}))
+    nginx.__dict__["sites"] = {site._declaration: site}
+    validate = nginx.validated_auth_headers
+    calls = []
+
+    def counted(headers):
+        calls.append(tuple(headers))
+        return validate(headers)
+
+    monkeypatch.setattr(nginx, "validated_auth_headers", counted)
+    files = prepared_config(nginx)
+    server = files["sites/generated.conf"]
+    assert calls == [("Z-Role", "Authorization")]
+    assert tuple(site.auth_headers) == ("Authorization", "Z-Role")
+    for directive in ("proxy_set_header", "grpc_set_header"):
+        assert f'{directive} "Authorization" "$credential_{site.var_name}_0";' in server
+        assert f'{directive} "Z-Role" "$credential_{site.var_name}_1";' in server
+    assert f'map $auth_verified_{site.var_name} $credential_{site.var_name}_0' in server
+    assert 'default ${http_authorization};' in server
+    assert '1 "Bearer token";' in server
+    assert 'default ${http_z_role};' in server
+    assert '1 "trusted";' in server
+
+
+@pytest.mark.parametrize("headers", [
+    {"X-Auth-User": "bad"}, {"X-Proxy-Original-Host": "bad"},
+    {"My-Key": "x", "my-key": "y"}, {"Bad\nKey": "x"},
+])
+def test_site_auth_header_validation_rejects_invalid_declarations(fresh_manager, headers):
+    nginx = fresh_manager.containers["nginx"]
+    site = generation_site(nginx, https=True, auth=Nginx.Auth(enabled=True, headers=headers))
+    with pytest.raises(ContainerError):
+        site.resolve()
+
+
 def test_shared_hostname_preserves_independent_auth_and_bypass(fresh_manager, tmp_path):
     nginx = fresh_manager.containers["nginx"]
     public_template = tmp_path / "public.conf"
     protected_template = tmp_path / "protected.conf"
     public_template.write_text(
-        '{% from "nginx/headers.j2" import proxy_headers, route_authorization with context %}'
-        'location /public { {{ route_authorization() }} {{ proxy_headers() }} '
+        '{% from "nginx/location.j2" import proxy_headers, route_auth with context %}'
+        'location /public { {{ route_auth() }} {{ proxy_headers() }} '
         'proxy_pass http://public:8080; }')
     protected_template.write_text(
-        '{% from "nginx/headers.j2" import proxy_headers, route_authorization with context %}'
-        'location /admin { {{ route_authorization() }} {{ proxy_headers() }} '
+        '{% from "nginx/location.j2" import proxy_headers, route_auth with context %}'
+        'location /admin { {{ route_auth() }} {{ proxy_headers() }} '
         'proxy_pass http://protected:8080; }')
     public = generation_site(nginx, "public", template=public_template, https=True, auth=False)
     protected = generation_site(
-        nginx, "protected", template=protected_template, auth=True, https=True,
-        auth_bypass=(r"^/admin/free",))
+        nginx, "protected", template=protected_template, https=True,
+        auth=Nginx.Auth(enabled=True, bypass=(r"^/admin/free",)))
     nginx.__dict__["sites"] = {site._declaration: site for site in (public, protected)}
     files = prepared_config(nginx)
     shared = files["sites/generated.conf"]
@@ -347,8 +405,8 @@ def test_shared_hostname_accepts_equivalent_quoted_native_auth(fresh_manager, tm
 
 def test_shared_hostname_rejects_incompatible_waf_policies(fresh_manager):
     nginx = fresh_manager.containers["nginx"]
-    api = generation_site(nginx, "api", waf=True, waf_bypass=(r"^/api/public/",))
-    web = generation_site(nginx, "web", waf=True, waf_bypass=(r"^/web/public/",))
+    api = generation_site(nginx, "api", waf=Nginx.Waf(enabled=True, bypass=(r"^/api/public/",)))
+    web = generation_site(nginx, "web", waf=Nginx.Waf(enabled=True, bypass=(r"^/web/public/",)))
     nginx.__dict__["sites"] = {site._declaration: site for site in (api, web)}
     with pytest.raises(ContainerError, match="Incompatible nginx routing policies"):
         prepared_config(nginx)
@@ -429,7 +487,7 @@ def test_original_field_definition_drives_native_values_and_snapshot(fresh_manag
     )
     root = nginx._render_site_template(
         nginx, nginx.get_source_path("templates", "nginx.conf"),
-        SimpleNamespace(template_vars={"waf": True, "site_files": ()}))
+        SimpleNamespace(template_vars={}), has_waf_sites=True)
     assert "map $server_port $original_host {\n        default $custom_host;" in root
     assert "$http_x_proxy_original_" not in root
     assert "$waf_origin_valid" not in root
@@ -450,7 +508,7 @@ def test_identity_field_definition_drives_capture_output_and_protection(fresh_ma
     site = make_site()
     for source in ("server.conf", "maps.conf", "default.conf"):
         rendered = nginx._render_site_template(
-            nginx, nginx.get_source_path("templates", source), site, route_auth=True)
+            nginx, nginx.get_source_path("templates", source), site, route_level_auth=True)
         assert "email" not in rendered.lower()
         assert "display" in rendered.lower()
     headers = dict(nginx.header_items(site))
@@ -469,8 +527,8 @@ def test_request_header_definition_drives_business_auth_and_waf(fresh_manager, m
         for name, value in nginx.request_headers
     ))
     site = make_site(waf=True)
-    for authentication in (False, True):
-        headers = dict(nginx.header_items(site, authentication=authentication))
+    for kind in ("proxy", "grpc", "auth"):
+        headers = dict(nginx.header_items(site, kind=kind))
         assert headers["Host"] == '\"$custom_host\"'
         assert headers["X-Forwarded-For"] == '\"$original_client_ip\"'
         assert headers["Forwarded"] == '\"\"'

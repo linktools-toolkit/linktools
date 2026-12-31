@@ -9,7 +9,7 @@ from linktools import utils
 from linktools.cli import CommandError
 from linktools.cntr import BaseContainer, ContainerError
 from linktools.cntr.ext import Flare, load_port_url
-from linktools.core import ConfigRef, ConfigField, PromptProvider, LazyProvider
+from linktools.core import ConfigRef, ConfigField, LazyProvider
 from linktools.decorator import cached_property
 
 if TYPE_CHECKING:
@@ -36,10 +36,14 @@ class Container(BaseContainer):
             LLDAP_PORT=ConfigField(cast=int, default=0),
             LLDAP_WEB_PORT=ConfigField(cast=int, default=0),
             LLDAP_BASE_DN=ConfigField(provider=LazyProvider(get_base_dn)),
-            LLDAP_ADMIN_PASSWORD=ConfigField(provider=PromptProvider(
-                default=utils.random_string(20), cached=True,
+            LLDAP_ADMIN_PASSWORD=ConfigField(secret=True, provider=LazyProvider(
+                self._prompt_admin_password, cached=True,
             )),
         )
+
+    def _prompt_admin_password(self, config) -> str:
+        from linktools.rich import prompt
+        return prompt("LLDAP_ADMIN_PASSWORD", default=utils.random_string(20), password=True)
 
     @cached_property
     def integrations(self) -> "Integrations":

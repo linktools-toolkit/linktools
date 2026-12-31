@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from linktools import utils
 from linktools.system import get_gid, get_lan_ip, get_machine, get_system, get_uid, get_user
-from linktools.core import AliasProvider, ConfigField, LazyProvider, PromptProvider
+from linktools.core import AliasProvider, ConfigField, LazyProvider, PromptProvider, ConfirmProvider
 from linktools.decorator import cached_property
 
 from .container import BaseContainer, ContainerError, NoContainerInstalledError
@@ -44,7 +44,7 @@ class ContainerManager:
         self.name = name or environ.name
         self.logger = environ.get_logger("container")
 
-        self.config = self.environ.build_config("container", "")
+        self.config = self.environ.build_config("container", "", profile_defaults=True)
         self.config.update_defaults(**self.fields)
 
         # Discovery errors are retained for diagnostics such as Doctor.
@@ -76,16 +76,16 @@ class ContainerManager:
     @property
     def fields(self) -> "dict[str, Any]":
         return dict(
-            HOST=ConfigField.chain(
+            CNTR_HOST=ConfigField.chain(
                 PromptProvider(),
                 LazyProvider(lambda r: get_lan_ip()),
             ),
             DOCKER_HOST=DEFAULT_DOCKER_HOST,
 
             COMPOSE_PROJECT_NAME=self.name,
-            SERVICE_RESTART_POLICY="unless-stopped",
-            SERVICE_LOG_DRIVER="json-file",
-            SERVICE_LOG_MAX_SIZE="10m",
+            COMPOSE_RESTART="unless-stopped",
+            COMPOSE_LOGGING=ConfigField(cast="json", default={"driver": "json-file", "options": {"max-size": "10m"}},
+                                        validator=lambda value: isinstance(value, dict)),
 
             DOCKER_USER=ConfigField.chain(
                 PromptProvider(cached=True),
@@ -97,11 +97,9 @@ class ContainerManager:
             DOCKER_GID=ConfigField(provider=LazyProvider(
                 lambda r: get_gid(r.get("DOCKER_USER", type=str)),
             )),
-            DOCKER_TYPE=ConfigField.chain(
-                AliasProvider("CONTAINER_TYPE"),
-                PromptProvider(choices=["docker", "docker-rootless"], cached=True),
-                default="docker",
-            ) if self.system == "linux" and os.getuid() != 0 else ConfigField(default="docker"),
+            DOCKER_SUDO_ENABLED=ConfigField.chain(
+                ConfirmProvider(cached=True), cast=bool, default=True,
+            ) if self.system in ("darwin", "linux") and self.uid != 0 else ConfigField(cast=bool, default=True),
 
             DOCKER_APP_PATH=ConfigField.chain(
                 PromptProvider(cached=True), cast="path", default=str(self.data_path.joinpath("app")),
@@ -129,8 +127,8 @@ class ContainerManager:
     # within the same process keep returning a stale value forever, since
     # nothing ever invalidates a manager-level cached_property.
     @property
-    def container_type(self) -> str:
-        return self.config.get("DOCKER_TYPE", type=str)
+    def docker_sudo_enabled(self) -> bool:
+        return self.config.get("DOCKER_SUDO_ENABLED", type=bool)
 
     @property
     def container_host(self) -> str:
@@ -142,7 +140,7 @@ class ContainerManager:
 
     @property
     def host(self) -> str:
-        return self.config.get("HOST", type=str)
+        return self.config.get("CNTR_HOST", type=str)
 
     @property
     def project_name(self) -> str:

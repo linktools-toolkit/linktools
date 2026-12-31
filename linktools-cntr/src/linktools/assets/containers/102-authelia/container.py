@@ -47,16 +47,16 @@ class Container(BaseContainer):
                 lambda r: f"http://{r.get('AUTHELIA_LDAP_HOST')}:{r.get('AUTHELIA_LDAP_WEB_PORT')}")),
             AUTHELIA_LDAP_USER="admin",
             AUTHELIA_LDAP_PASSWORD=ConfigField.chain(
-                AliasProvider("LLDAP_ADMIN_PASSWORD"), PromptProvider(cached=True),
+                AliasProvider("LLDAP_ADMIN_PASSWORD"), PromptProvider(password=True, cached=True), secret=True,
             ),
             AUTHELIA_LDAP_BASE_DN=ConfigField.chain(
                 AliasProvider("LLDAP_BASE_DN"), default="dc=example,dc=org",
             ),
             AUTHELIA_MIN_AUTH_LEVEL=ConfigField(cast=int, default=2),
             AUTHELIA_OIDC_CLIENT_SECRET=ConfigField(
-                provider=LazyProvider(lambda r: utils.random_string(20), cached=True),
+                secret=True, provider=LazyProvider(lambda r: utils.random_string(20), cached=True),
             ),
-            AUTHELIA_ADMIN_AUTH_ENABLE=ConfigField(cast=bool, default=True),
+            AUTHELIA_ADMIN_AUTH_ENABLED=ConfigField(cast=bool, default=True),
         )
 
     @cached_property
@@ -66,9 +66,11 @@ class Container(BaseContainer):
             domain=ConfigRef("AUTHELIA_DOMAIN"),
             https=True,
             template=self.get_source_path("templates", "nginx.conf"),
-            waf_bypass=(r"^/api/", r"^/\.well-known/", r"^/jwks\.json$"),
-            auth=ConfigLazy(lambda config: None if config.get("AUTHELIA_ADMIN_AUTH_ENABLE") else False),
-            auth_bypass=(r"\.(css|js)$",),
+            waf=Nginx.Waf(bypass=(r"^/api/", r"^/\.well-known/", r"^/jwks\.json$")),
+            auth=Nginx.Auth(
+                enabled=ConfigLazy(lambda config: None if config.get("AUTHELIA_ADMIN_AUTH_ENABLED") else False),
+                bypass=(r"\.(css|js)$",),
+            ),
             extensions=[
                 Authelia.access(
                     subject=["group:lldap_admin"],
@@ -157,9 +159,13 @@ class Container(BaseContainer):
                     redirects.append(redirect)
         return tuple(sorted(redirects))
 
+    @property
+    def root_domain(self) -> str:
+        return self.containers["nginx"].validate_root_domain(self.get_config("NGINX_ROOT_DOMAIN"))
+
     @cached_property
     def acl_config(self) -> str:
-        root = self.get_config("NGINX_ROOT_DOMAIN")
+        root = self.root_domain
         policy = "two_factor" if self.get_config("AUTHELIA_MIN_AUTH_LEVEL") > 1 else "one_factor"
         rules = list(self.acl_rules)
         rules.append({
@@ -179,8 +185,8 @@ class Container(BaseContainer):
         if context.target_services is not None and "authelia" not in context.target_services:
             raise ContainerError("Authelia configuration validation requires its service image; "
                                  "explicitly select the authelia container.")
-        if not self.get_config("NGINX_HTTPS_ENABLE"):
-            raise ContainerError("Authelia requires HTTPS. Please set NGINX_HTTPS_ENABLE to true.")
+        if not self.get_config("NGINX_HTTPS_ENABLED"):
+            raise ContainerError("Authelia requires HTTPS. Please set NGINX_HTTPS_ENABLED to true.")
         command = ["authelia", "config", "validate"]
         command.extend("--config=/generated/" + name for name in self.config_files)
         mounts = {"/generated/" + name: str(self.config_path / name)

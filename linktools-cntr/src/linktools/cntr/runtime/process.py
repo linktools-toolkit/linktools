@@ -106,19 +106,10 @@ class RuntimeProcessFactory:
         """Build the full ``docker ...`` argv (no sudo) without executing
         it -- the single source of truth ``create_docker_process`` and
         ``ExecutionPlanner`` both build on."""
-        commands = []
         host = self.manager.config.get("DOCKER_HOST", type=str, default=None)
-        if self.manager.container_type in ("docker", "docker-rootless"):
-            commands.append("docker")
-            commands.extend(_docker_host_args(host))
-            if privilege is None:
-                privilege = self.manager.container_type == "docker"
-        elif self.manager.container_type == "podman":
-            raise ContainerError(
-                "Podman is no longer supported. Use DOCKER_TYPE=docker or docker-rootless."
-            )
-        else:
-            raise ContainerError(f"Invalid container type: {self.manager.container_type}")
+        commands = ["docker", *_docker_host_args(host)]
+        if privilege is None:
+            privilege = self.manager.docker_sudo_enabled
         return CommandSpec(args=tuple(str(a) for a in (*commands, *args)), privilege=bool(privilege))
 
     def docker_compose_args(

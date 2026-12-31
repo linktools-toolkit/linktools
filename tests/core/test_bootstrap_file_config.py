@@ -141,3 +141,42 @@ def test_relative_storage_path_does_not_crash_config_store(monkeypatch, tmp_path
     _write(cwd / ".linktools.json", {"env": {"STORAGE_PATH": "./storage"}})
     env = _make_environ(monkeypatch, storage=None)
     env._config_store  # must not raise "Unsafe path" from mixing relative/absolute paths
+
+
+
+def test_profile_values_are_defaults_below_invocation_and_persisted_config(monkeypatch, tmp_path):
+    _write(tmp_path / "cwd" / ".linktools.json", {"config": {"PROFILE_KEY": "profile"}})
+    env = _make_environ(monkeypatch, storage=tmp_path / "storage")
+    config = env.build_config("container", "", profile_defaults=True)
+    assert config.get("PROFILE_KEY") == "profile"
+    config.persist("PROFILE_KEY", "persisted")
+    assert config.get("PROFILE_KEY") == "persisted"
+    config.set("PROFILE_KEY", "runtime")
+    assert config.get("PROFILE_KEY") == "runtime"
+    monkeypatch.setenv("PROFILE_KEY", "invocation")
+    config.reload()
+    assert config.get("PROFILE_KEY") == "invocation"
+
+
+def test_main_config_keeps_profile_precedence(monkeypatch, tmp_path):
+    _write(tmp_path / "cwd" / ".linktools.json", {"config": {"PROFILE_KEY": "profile"}})
+    env = _make_environ(monkeypatch, storage=tmp_path / "storage")
+    monkeypatch.setenv("LINKTOOLS_PROFILE_KEY", "invocation")
+    assert env.get_config("PROFILE_KEY") == "profile"
+
+
+
+def test_profile_default_source_reloads_explicitly(monkeypatch, tmp_path):
+    path = tmp_path / "cwd" / ".linktools.json"
+    _write(path, {"config": {"PROFILE_KEY": "initial"}})
+    env = _make_environ(monkeypatch, storage=tmp_path / "storage")
+    config = env.build_config("container", "", profile_defaults=True)
+    assert config.get("PROFILE_KEY") == "initial"
+    _write(path, {"config": {"PROFILE_KEY": "changed"}})
+    assert config.get("PROFILE_KEY") == "initial"
+    config.reload()
+    assert config.get("PROFILE_KEY") == "changed"
+    config.persist("PROFILE_KEY", "persisted")
+    _write(path, {"config": {"PROFILE_KEY": "later"}})
+    config.reload()
+    assert config.get("PROFILE_KEY") == "persisted"

@@ -24,7 +24,7 @@ def test_direct_port_boundary_survives_disabled_public_navigation(nginx: bool, p
 
     def get_config(key: str, **kwargs: object) -> "int | str":
         reads.append(key)
-        assert key in ("PORT", "HOST")
+        assert key in ("PORT", "CNTR_HOST")
         return port if key == "PORT" else "host.test"
 
     producer.get_config = get_config
@@ -35,4 +35,4 @@ def test_direct_port_boundary_survives_disabled_public_navigation(nginx: bool, p
     expected = [{"name": "Direct", "icon": "web", "link": "http://host.test:65535/ui",
                  "category": "container"}] if port == 65535 else []
     assert result["bookmarks.yml"]["links"] == expected
-    assert reads == (["PORT", "HOST"] if port == 65535 else ["PORT"])
+    assert reads == (["PORT", "CNTR_HOST"] if port == 65535 else ["PORT"])

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """PromptProvider with choices should route through choose(), not prompt().
 
-A choices list is a fixed menu (e.g. cntr's DOCKER_TYPE: docker/docker-rootless):
+A choices list is a fixed menu:
 presenting it as a numbered pick via choose() is faster and less error-prone than
 free-text entry via prompt(), which previously ignored the terminal's ability to
 select and just echoed the choices as a hint string.
@@ -31,11 +31,11 @@ def _resolve(monkeypatch, field, *, choose_return=None, prompt_return=None):
 
 
 def test_choices_route_through_choose(monkeypatch):
-    field = ConfigField(name="DOCKER_TYPE",
-                        provider=PromptProvider(choices=["docker", "docker-rootless"]))
-    value, calls = _resolve(monkeypatch, field, choose_return="docker-rootless")
-    assert value == "docker-rootless"
-    assert calls == [("choose", "DOCKER_TYPE", ["docker", "docker-rootless"], {"default": field.provider.default})]
+    field = ConfigField(name="RUNTIME_MODE",
+                        provider=PromptProvider(choices=["privileged", "unprivileged"]))
+    value, calls = _resolve(monkeypatch, field, choose_return="unprivileged")
+    assert value == "unprivileged"
+    assert calls == [("choose", "RUNTIME_MODE", ["privileged", "unprivileged"], {"default": field.provider.default})]
 
 
 def test_no_choices_routes_through_prompt(monkeypatch):
@@ -46,11 +46,11 @@ def test_no_choices_routes_through_prompt(monkeypatch):
 
 
 def test_choose_receives_default(monkeypatch):
-    field = ConfigField(name="DOCKER_TYPE",
-                        provider=PromptProvider(default="docker",
-                                                choices=["docker", "docker-rootless"]))
+    field = ConfigField(name="RUNTIME_MODE",
+                        provider=PromptProvider(default="privileged",
+                                                choices=["privileged", "unprivileged"]))
     _, calls = _resolve(monkeypatch, field)
-    assert calls[0][3]["default"] == "docker"
+    assert calls[0][3]["default"] == "privileged"
 
 
 def test_field_default_is_used_when_prompt_has_no_default(monkeypatch):

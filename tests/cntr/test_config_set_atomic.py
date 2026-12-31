@@ -52,13 +52,13 @@ def test_set_rolls_back_whole_batch_when_one_key_invalid(tmp_path, monkeypatch):
 
     with pytest.raises(ConfigCastError):
         ConfigCommand().on_command_set(configs={
-            "HOST": "example.com",
+            "CNTR_HOST": "example.com",
             "PORT_FIELD": "not-a-number",
         })
 
-    # Neither key was persisted -- HOST (which would have validated fine on
+    # Neither key was persisted -- CNTR_HOST (which would have validated fine on
     # its own) must not be written just because it came first in the batch.
-    assert "HOST" not in manager.config.persisted_keys()
+    assert "CNTR_HOST" not in manager.config.persisted_keys()
     assert "PORT_FIELD" not in manager.config.persisted_keys()
 
 
@@ -77,11 +77,11 @@ def test_set_persists_everything_when_all_keys_valid(tmp_path, monkeypatch):
         persist_many(values)
 
     monkeypatch.setattr(manager.config, "persist_many", record_write)
-    ConfigCommand().on_command_set(configs={"HOST": "example.com", "PORT_FIELD": "8080"})
+    ConfigCommand().on_command_set(configs={"CNTR_HOST": "example.com", "PORT_FIELD": "8080"})
 
-    assert writes == [{"HOST": "example.com", "PORT_FIELD": "8080"}]
+    assert writes == [{"CNTR_HOST": "example.com", "PORT_FIELD": "8080"}]
 
-    assert manager.config.get("HOST") == "example.com"
+    assert manager.config.get("CNTR_HOST") == "example.com"
     container = manager.containers["repo"]
     assert container.config.get("PORT_FIELD") == 8080
 

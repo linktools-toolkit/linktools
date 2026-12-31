@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from linktools.core import Config
     from linktools.types import QueryType
     from ._nginx_site import ResolvedSite
+    from ..container import BaseContainer
 
 
 def _resolve_path(config: "Config", path: "str | Sequence[str | ConfigValue] | ConfigValue | None") -> "tuple[str, ...]":
@@ -44,7 +45,7 @@ def load_port_url(port: "int | ConfigValue",
         if 0 < resolved_port <= 65535:
             return utils.make_url(
                 "https" if config.resolve(https) else "http",
-                config.get("HOST", type=str),
+                config.get("CNTR_HOST", type=str),
                 resolved_port,
                 *_resolve_path(config, path),
                 queries=config.resolve(queries))
@@ -73,16 +74,25 @@ def bind_url(value: "Any", base_url: "str | ConfigValue") -> "Any":
     return value
 
 
-def load_nginx_url(reference: "ResolvedSite | ConfigValue | None" = None,
+def load_nginx_url(reference: "ResolvedSite | BaseContainer | ConfigValue | None" = None,
                    path: "str | Sequence[str | ConfigValue] | ConfigValue | None" = None, *,
                    queries: "QueryType | ConfigValue | None" = None) -> "ConfigValue":
-    """Declare a site URL, or an endpoint-local Flare URL when reference is omitted."""
+    """Declare a site URL, or an endpoint-local Flare URL when reference is omitted.
+
+    A container reference requires exactly one declared site.
+    """
     if reference is None:
         return _EndpointURL(path, queries)
 
     def make_url(config: "Config") -> str:
-        site = config.resolve(reference)
-        url = site.get_url(default="")
+        from ._nginx_site import ResolvedSite
+
+        target = config.resolve(reference)
+        if not isinstance(target, ResolvedSite):
+            from ..container import BaseContainer
+            if isinstance(target, BaseContainer):
+                target = config.resolve(ResolvedSite.find(target))
+        url = target.get_url(default="")
         return utils.join_url(url, *_resolve_path(config, path), queries=config.resolve(queries)) if url else ""
 
     return ConfigLazy(make_url)

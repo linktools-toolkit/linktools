@@ -120,3 +120,37 @@ assert 'rich' not in sys.modules
     )
     assert result.returncode == 0, result.stderr
     assert "wrote file log" in target.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("debug,fail", [(False, False), (True, False), (False, True), (True, True)])
+def test_command_exit_does_not_evaluate_unused_lazy_values(debug: bool, fail: bool) -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import sys
+from linktools.cli import BaseCommand
+from linktools.runtime import lazy_load
+
+calls = []
+debug, fail = (arg == 'True' for arg in sys.argv[1:])
+
+class Command(BaseCommand):
+    def init_arguments(self, parser):
+        pass
+
+    def run(self, args):
+        context = {
+            'used': lazy_load(lambda: calls.append('used') or 'value'),
+            'unused': lazy_load(lambda: calls.append('unused') or 'private-placeholder'),
+        }
+        assert str(context['used']) == 'value'
+        if fail:
+            raise RuntimeError('synthetic failure')
+
+assert Command().main(['--debug'] if debug else []) == int(fail)
+assert calls == ['used'], calls
+""", str(debug), str(fail)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    if fail:
+        assert "synthetic failure" in result.stderr + result.stdout

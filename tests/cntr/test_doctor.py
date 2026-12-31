@@ -126,7 +126,7 @@ def test_doctor_cli_does_not_resolve_new_cached_values(
         containers.append(container)
     monkeypatch.setattr(manager, "containers", {container.name: container for container in containers})
     manager.settings.set("INSTALLED_CONTAINERS", [container.name for container in containers])
-    manager.config.persist("DOCKER_TYPE", "docker")
+    manager.config.persist("DOCKER_SUDO_ENABLED", True)
     manager.config.persist("EXISTING", "unchanged")
     monkeypatch.setattr(_shared, "manager", manager)
     before = {path: (path.read_bytes(), path.stat().st_mtime_ns)
@@ -153,7 +153,8 @@ def test_doctor_reports_unconfigured_runtime_without_skipping_other_checks(
     from test_loader_structured_errors import _fresh_standalone_manager
 
     manager = _fresh_standalone_manager(tmp_path)
-    manager.config.define(ConfigField("DOCKER_TYPE", provider=PromptProvider(cached=True)))
+    manager.config.define(ConfigField("DOCKER_SUDO_ENABLED", provider=PromptProvider(cached=True)))
+    monkeypatch.setattr("linktools.cntr.doctor.shutil.which", lambda name: "/usr/bin/docker")
     monkeypatch.setattr(manager, "containers", {})
     monkeypatch.setattr(manager.repos, "get_all", lambda: {})
     doctor = Doctor(manager)
@@ -180,7 +181,7 @@ def test_doctor_json_does_not_create_project_value_after_checks(
     calls = []
     manager.config.define(ConfigField("COMPOSE_PROJECT_NAME", provider=LazyProvider(
         lambda config: calls.append("project") or "generated-project", cached=True)))
-    manager.config.persist("DOCKER_TYPE", "docker")
+    manager.config.persist("DOCKER_SUDO_ENABLED", True)
     manager.settings.set("INSTALLED_CONTAINERS", [])
     monkeypatch.setattr(manager, "containers", {})
     monkeypatch.setattr(_shared, "manager", manager)
@@ -195,7 +196,7 @@ def test_doctor_json_does_not_create_project_value_after_checks(
     assert any(finding["severity"] == WARN and finding["component"] == "project" and
                "read-only" in finding["message"] for finding in payload["findings"])
     assert calls == []
-    assert manager.config.persisted_keys() == ["DOCKER_TYPE"]
+    assert manager.config.persisted_keys() == ["DOCKER_SUDO_ENABLED"]
     assert {path: (path.read_bytes(), path.stat().st_mtime_ns)
             for path in manager.environ.paths.config.glob("*.json")} == before
     assert not Config.is_read_only_resolution()

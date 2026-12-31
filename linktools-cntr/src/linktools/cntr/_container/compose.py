@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Compose/Dockerfile data loading, default completion, and file output for
 a container."""
+import copy
 import hashlib
 import os
 from typing import TYPE_CHECKING
@@ -44,13 +45,10 @@ def load_docker_compose(container: "BaseContainer") -> "dict[str, Any] | None":
                 if not isinstance(service, dict):
                     continue
                 service.setdefault("container_name", f"{container.project_name}-{name}")
-                service.setdefault("restart", container.get_config("SERVICE_RESTART_POLICY"))
-                service.setdefault("logging", {
-                    "driver": container.get_config("SERVICE_LOG_DRIVER"),
-                    "options": {
-                        "max-size": container.get_config("SERVICE_LOG_MAX_SIZE"),
-                    }
-                })
+                if "restart" not in service:
+                    service["restart"] = container.get_config("COMPOSE_RESTART")
+                if "logging" not in service:
+                    service["logging"] = copy.deepcopy(container.get_config("COMPOSE_LOGGING"))
                 network_mode = service.get("network_mode")
                 if not (isinstance(network_mode, str) and (
                     network_mode.startswith("container:")

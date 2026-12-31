@@ -19,9 +19,7 @@ def integrations(self) -> "Integrations":
         Nginx.site(
             ConfigRef("APP_DOMAIN"),
             proxy="http://app:8080",
-            auth=None,
-            auth_bypass=(r"^/public/",),
-            waf_bypass=(),
+            auth=Nginx.Auth(bypass=(r"^/public/",)),
         ),
         Flare.public("App", "apps", "Application", load_nginx_url(ResolvedSite.find(self))),
         Flare.container(
@@ -120,7 +118,7 @@ without navigation still generates a proxy. The former registration arguments,
 `write_nginx_conf`, `load_exist_nginx_url`, and `append_ssl_domains` are removed.
 When migrating a legacy `write_nginx_conf(..., auth_enable=False)` call,
 set `Nginx.site(..., auth=False)` explicitly to retain its no-auth behavior.
-`auth=None` now inherits `NGINX_AUTH_ENABLE`; HTTP-only and public
+`auth=None` now inherits `NGINX_AUTH_ENABLED`; HTTP-only and public
 sites must use `auth=False` when global authentication is enabled.
 Migrate callers and templates together; there is no compatibility wrapper.
 
@@ -128,16 +126,14 @@ Migrate callers and templates together; there is no compatibility wrapper.
 
 Container and manager `fields` declare configuration fields and defaults;
 `config` is the shared Config instance that resolves their values.
-`environ.config` retains its existing meaning. `register_fields()` registers a
-container's normal fields at the existing loader/preparation boundaries.
-`extra_fields` describes additional fields computed on demand, such as selected
-DNS-provider credentials. Reading or registering normal fields does not evaluate
-these extras; their existing consumers still control evaluation and registration.
+`environ.config` retains its existing meaning. `register_fields()` registers
+both `fields` and `extra_fields` as pure metadata at the existing loader and
+preparation boundaries. For example, nginx declares all DNS-provider credential
+fields but resolves credentials only for the selected provider. Metadata
+inspection never prompts, selects a provider, or generates a secret.
 
-Migrate `configs` to `fields`, `env_config` to `config`, `extend_configs` to
-`extra_fields`, and `register_configs()` to `register_fields()`. No old aliases
-remain. Configuration keys, namespaces, ConfigField/ConfigRef semantics and
-persistent values are unchanged.
+Use `fields`, `config`, `extra_fields`, and `register_fields()` for configuration
+declarations and consumption. The canonical keys are listed in [the README](../README.md).
 
 ## Primary endpoints and explicit extensions
 
@@ -197,9 +193,7 @@ from linktools.core import ConfigRef
 extensions=[
     Flare.public("Mihomo", "server", "Dashboard", url=load_nginx_url(
         path="/ui/metacubexd/#/setup",
-        queries={"hostname": ConfigRef("MIHOMO_DOMAIN"),
-                 "port": ConfigRef("NGINX_DEFAULT_PORT"),
-                 "secret": ConfigRef("MIHOMO_SECRET")},
+        queries={"secret": ConfigRef("MIHOMO_SECRET")},
     )),
     Authelia.oidc(("{base_url}", "{base_url}/callback",
                    "http://portainer.local:9000")),
@@ -222,10 +216,9 @@ configuration fields are not formatted by this URL step.
 
 Values remain lazy until consumed. Use `load_nginx_url` for site-dependent URLs
 with query values: it checks the site's URL before resolving `queries`, so a
-disabled site leaves those values unread. For a site inheriting the global HTTPS
-setting, NGINX_DEFAULT_PORT already selects the corresponding HTTP/HTTPS port;
-an explicit override of that configuration key is honored. Here the omitted
-reference binds to this endpoint's site, even when the producer declares multiple
+disabled site leaves those values unread. Derive any hostname, scheme or port
+from the actual resolved public URL rather than a separate global default.
+Here the omitted reference binds to this endpoint's site, even when the producer declares multiple
 endpoints. Each copied Flare declaration keeps its own binding. Outside endpoint
 Flare URLs, pass an explicit ResolvedSite.find reference; an unbound omitted
 reference raises ConfigError without reading paths or queries. A custom `ConfigLazy`
@@ -395,11 +388,11 @@ certificate.
 The built-in HTTPS configuration requires a DNS root such as `example.com`
 even when wildcard routing is off. Nginx validates that input before the
 certificate build. HTTP route placeholders are not certificate names.
-Read the shared `NGINX_ROOT_DOMAIN` field directly in container code and
-templates. It preserves HTTP routing values (`""`, `_`, and `localhost`);
-they are not certificate names. Use Nginx's DNS validation when a consumer
-specifically requires a DNS name, rather than making each consumer interpret
-the routing placeholders.
+The shared `NGINX_ROOT_DOMAIN` field stores a routing value (`""`, `_`,
+and `localhost` are valid raw values). Nginx's `validate_root_domain`
+checks the value at the consumer boundary against the effective HTTPS
+policy. Reading, editing and validating individual configuration values
+does not enforce certificate requirements.
 
 Import the URL factories from `linktools.cntr.ext`:
 
@@ -427,7 +420,7 @@ remain whole components. There is no variadic-path compatibility. Only
 Config and port values resolve through the consuming Config without binding a
 container or caching across Config contexts. Empty bases and invalid ports return
 an empty URL before resolving paths or queries. Ports must satisfy
-`0 < port <= 65535`; HOST and https are read only after the port is valid.
+`0 < port <= 65535`; CNTR_HOST and https are read only after the port is valid.
 Query encoding and path joining remain owned by the URL utilities.
 
 Nginx URL factories return ConfigValue declarations. An explicit reference is a
@@ -467,10 +460,10 @@ templates retain only the explicit context described below.
 - `https`, `waf`, and `auth`: `None` inherits, `False` disables, and `True`
   requires the global capability; missing providers fail closed
 - Browser authentication requires HTTPS
-- `auth_bypass` and `waf_bypass` independently match the normalized main-request
+- `Nginx.Auth.bypass` and `Nginx.Waf.bypass` independently match the normalized main-request
   path without query. A WAF exception preserves application authentication and
   does not change request limits on the origin.
-- `auth_headers` is literal data, injected only after actual successful
+- `Nginx.Auth.headers` is literal data, injected only after actual successful
   authentication; bypass and explicit native auth-off preserve client tokens
 - Native access rules belong to `Authelia.access`, independently of request authentication
 - Only a single literal hostname implies a public URL. Pattern/default sites
@@ -582,8 +575,8 @@ not control HTTP proxy or gRPC traffic.
 
 A custom template owns the server's business directives and locations, not its
 listeners, TLS, authentication endpoint or WAF forwarding. Context contains
-`site`, `container`, `nginx`, `config`, and `template_vars`, plus `route_auth=True` only
-when sharing a hostname requires location-level authentication. Read environment
+`site`, `container`, `nginx`, `config`, and `template_vars`, plus `route_level_auth` (a boolean)
+which indicates whether sharing a hostname requires location-level authentication. Read environment
 values with `config.get("KEY")`. Undefined fields fail rendering.
 
 Jinja names start with `local/` (the entry template's directory tree) or
@@ -593,7 +586,7 @@ not rendered again; use Jinja comments to disable logic and raw blocks to emit
 another template language.
 
 ```jinja
-{% from "nginx/headers.j2" import proxy_headers with context %}
+{% from "nginx/location.j2" import proxy_headers with context %}
 location / {
     {{ proxy_headers({"Host": "$host", "Authorization": "$http_authorization",
                       "X-Forwarded-For": None}) }}
@@ -602,16 +595,17 @@ location / {
 }
 ```
 
-`proxy_headers` and `grpc_headers` share one default header definition and emit
-complete same-level sets. On shared hostnames with different authentication
-requirements, use `route_authorization()` (also from `nginx/headers.j2`)
+`proxy_headers` and `grpc_headers` share one header definition and emit
+complete same-level sets. `grpc_headers` suppresses `Connection` and `Upgrade`
+by default; explicit overrides still apply. On shared hostnames with different authentication
+requirements, use `route_auth()` (also from `nginx/location.j2`)
 inside each native location, or write equivalent native nginx directives.
 The authorization macro enables that route's declared authentication, or turns
 it off for an unauthenticated route. A location without an explicit override
 inherits the server's deny-by-default check. Native nginx validates directive
 syntax; generated text is not searched for a particular directive spelling.
 Explicit native `auth_request off` continues to override inherited protection
-for intentional login endpoints; do not call `route_authorization()` there.
+for intentional login endpoints; do not call `route_auth()` there.
 Override names are case-insensitive; values are native
 nginx complex values, not directives or prequoted strings. `None` or `""` emits
 an empty value so nginx suppresses that header. Adding a separate native
@@ -619,7 +613,7 @@ an empty value so nginx suppresses that header. Adding a separate native
 whole header set; call the macro in every location that needs customized headers.
 
 `Host` and ordinary `Authorization` can be overridden as above. If a header is
-explicitly configured in `auth_headers`, it is instead an authenticated credential:
+explicitly configured in `Nginx.Auth.headers`, it is instead an authenticated credential:
 its override is rejected to preserve the successful-authentication requirement.
 `X-Auth-*` identity headers are reserved. The former `X-Proxy-Original-*`
 headers are no longer used as metadata; application and auth locations still strip
@@ -670,7 +664,7 @@ Tengine's origin-network address at `.254:<NGINX_WAF_PORT>`. Set the SafeLine
 site upstream to the fixed Nginx address on that same network, by default
 `http://172.22.223.253:8000`. Nginx accepts TCP origin requests only from
 Tengine's exact address on the business network. Application routing and
-authentication run only at that origin. Explicit `waf_bypass` paths use a
+authentication run only at that origin. Explicit `Nginx.Waf.bypass` paths use a
 private, site-specific Unix socket on the same origin server, preserving the
 declared exception without exposing another TCP port or duplicating application
 routes. An unavailable Tengine does not fall back to this socket.

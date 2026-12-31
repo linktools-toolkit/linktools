@@ -3,10 +3,10 @@
 """An already-persisted value must outrank a field's provider, even one
 without cached=True.
 
-Regression: HOST=ConfigField.chain(PromptProvider(), LazyProvider(get_lan_ip))
+Regression: CNTR_HOST=ConfigField.chain(PromptProvider(), LazyProvider(get_lan_ip))
 has no cached=True -- so with only the Environment/RuntimeOverride override
-check (an earlier, narrower fix), resolving HOST never even looked at
-"container.HOST" in settings.json once it had been migrated/set there;
+check (an earlier, narrower fix), resolving CNTR_HOST never even looked at
+"container.CNTR_HOST" in settings.json once it had been migrated/set there;
 PromptProvider's own (non-cached) resolution always ran and always prompted.
 
 The old Config implementation's `_map` was `ChainMap(env_vars,
@@ -26,12 +26,12 @@ def test_host_does_not_reprompt_once_persisted(monkeypatch, fresh_manager):
     import linktools.rich as rich
 
     def fail(*_a, **_k):
-        raise AssertionError("HOST must not be re-prompted once already persisted")
+        raise AssertionError("CNTR_HOST must not be re-prompted once already persisted")
 
     monkeypatch.setattr(rich, "prompt", fail)
 
-    fresh_manager.config.persist("HOST", "203.0.113.5")
-    assert fresh_manager.config.get("HOST") == "203.0.113.5"
+    fresh_manager.config.persist("CNTR_HOST", "203.0.113.5")
+    assert fresh_manager.config.get("CNTR_HOST") == "203.0.113.5"
 
 
 def test_host_still_resolves_via_provider_when_unset(fresh_manager, monkeypatch):
@@ -40,7 +40,7 @@ def test_host_still_resolves_via_provider_when_unset(fresh_manager, monkeypatch)
     calls = []
     monkeypatch.setattr("linktools.cntr.manager.get_lan_ip", lambda: calls.append(1) or "192.0.2.10")
     fresh_manager.config.reload()
-    assert fresh_manager.config.get("HOST") == "192.0.2.10"
+    assert fresh_manager.config.get("CNTR_HOST") == "192.0.2.10"
     assert calls == [1]
 
 

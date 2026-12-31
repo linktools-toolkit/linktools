@@ -27,7 +27,7 @@ def test_authelia_https_check_only_for_configuration_consumers(services):
     elif selected:
         with pytest.raises(ContainerError, match="Authelia requires HTTPS"):
             native.on_check(owner, context)
-        assert reads == ["NGINX_HTTPS_ENABLE"]
+        assert reads == ["NGINX_HTTPS_ENABLED"]
     else:
         native.on_check(owner, context)
         assert reads == []

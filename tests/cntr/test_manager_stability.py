@@ -14,29 +14,13 @@ from pathlib import Path
 import pytest
 
 from linktools.cntr.manager import ContainerManager
+from linktools.core import Config, ConfigSchema, DefaultSource
 from linktools.decorator import _CachedProperty
 
 
 class _FakeLogger:
     def __getattr__(self, _name):
         return lambda *a, **kw: None
-
-
-class _FakeSchema:
-    def fields(self):
-        return []
-
-
-class _FakeEnvConfig:
-    schema = _FakeSchema()
-
-    def update_defaults(self, **kwargs):
-        pass
-
-    def cast(self, value, type=None):
-        if type == "path":
-            return os.path.abspath(os.path.expanduser(str(value)))
-        return value
 
 
 class _FakeEnviron:
@@ -47,13 +31,15 @@ class _FakeEnviron:
         return _FakeLogger()
 
     def wrap_config(self, namespace=None, env_prefix=None, shared_sources=None):
-        return _FakeEnvConfig()
+        schema = ConfigSchema()
+        return Config(self, schema, [DefaultSource(schema)])
 
     def shared_config_sources(self, namespace, env_prefix=""):
         return (None, None, None)
 
-    def build_config(self, schema, shared_sources, extra_sources=()):
-        return _FakeEnvConfig()
+    def build_config(self, schema, shared_sources, extra_sources=(), **kwargs):
+        schema = ConfigSchema()
+        return Config(self, schema, [DefaultSource(schema)])
 
     def get_data_path(self, *parts):
         # fields property builds str(self.data_path.joinpath(...)) defaults.
@@ -101,7 +87,7 @@ MANAGER_API = (
     "debug", "prepare_installed_containers",
     "project_name", "hooks",
     "user", "uid", "gid", "system", "machine", "host",
-    "container_type", "container_host",
+    "docker_sudo_enabled", "container_host",
     "docker_container_name", "docker_compose_names",
     "root_path", "app_path", "app_data_path",
     "data_path", "temp_path", "settings",
@@ -139,7 +125,7 @@ _DESCRIPTOR_TYPES = {
     # would let a set_config/persist/reload within the same process keep
     # returning a stale value forever, since nothing ever invalidates a
     # manager-level cached_property.
-    "container_type": property,
+    "docker_sudo_enabled": property,
     "container_host": property,
     "host": property,
     "project_name": property,

@@ -18,8 +18,8 @@ from linktools.runtime import lazy_load
 class Producer:
     def __init__(self, site, installed=("nginx", "authelia", "safeline"), **config):
         self.name = "app"
-        self.values = dict(NGINX_HTTPS_ENABLE=True, NGINX_AUTH_ENABLE=True,
-                           NGINX_WAF_ENABLE=True, NGINX_HTTP_PORT=80, NGINX_HTTPS_PORT=443)
+        self.values = dict(NGINX_HTTPS_ENABLED=True, NGINX_AUTH_ENABLED=True,
+                           NGINX_WAF_ENABLED=True, NGINX_HTTP_PORT=80, NGINX_HTTPS_PORT=443)
         self.values.update(config)
         self.config = Config(None, ConfigSchema(), [])
         self.config.get = self.get_config
@@ -44,7 +44,7 @@ def fail():
 
 def test_url_only_resolves_required_values():
     producer = Producer(Nginx.site("app.example.com", proxy=lazy_load(fail),
-                                 auth_headers=lazy_load(fail)))
+                                 auth=Nginx.Auth(enabled=None, headers=lazy_load(fail))))
     assert producer.config.resolve(load_nginx_url(ResolvedSite.find(producer, None))) == "https://app.example.com"
     assert producer.config.resolve(load_nginx_url(ResolvedSite.find(producer, None), "ui", queries={"a": "b"})) == "https://app.example.com/ui?a=b"
 
@@ -62,7 +62,7 @@ def test_disabled_sites_do_not_resolve_unrelated_fields(installed, domain):
 @pytest.mark.parametrize("field", ["https", "auth", "waf"])
 def test_explicit_capability_cannot_silently_downgrade(field):
     producer = Producer(Nginx.site("a.test", proxy="http://app", **{field: True}),
-                        **{"NGINX_%s_ENABLE" % field.upper(): False})
+                        **{"NGINX_%s_ENABLED" % field.upper(): False})
     with pytest.raises(ContainerError, match="explicitly requires"):
         getattr(producer.site, field)
 
@@ -78,9 +78,8 @@ def test_http_auth_rejected_and_disabled_auth_fields_unread():
     producer = Producer(Nginx.site("a.test", proxy="http://app", https=False))
     with pytest.raises(ContainerError, match="requires HTTPS"):
         producer.site.auth
-    producer = Producer(Nginx.site("a.test", proxy="http://app", auth=False,
-                                 auth_headers=lazy_load(fail),
-                                 auth_bypass=lazy_load(fail)))
+    producer = Producer(Nginx.site("a.test", proxy="http://app", auth=Nginx.Auth(enabled=False, headers=lazy_load(fail),
+                                                 bypass=lazy_load(fail))))
     assert dict(producer.site.auth_headers) == {}
     assert producer.site.auth_bypass == ()
 
@@ -175,9 +174,9 @@ def test_snapshot_is_once_and_optional_consumer_is_not_consumed():
 
 def test_explicit_false_does_not_read_unneeded_global_switches():
     producer = Producer(Nginx.site("a.test", proxy="http://app", https=False, auth=False, waf=False))
-    del producer.values["NGINX_HTTPS_ENABLE"]
-    del producer.values["NGINX_AUTH_ENABLE"]
-    del producer.values["NGINX_WAF_ENABLE"]
+    del producer.values["NGINX_HTTPS_ENABLED"]
+    del producer.values["NGINX_AUTH_ENABLED"]
+    del producer.values["NGINX_WAF_ENABLED"]
     assert producer.site.public_url == "http://a.test"
     assert producer.site.resolve() is producer.site
 

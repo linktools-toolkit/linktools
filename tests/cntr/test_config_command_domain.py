@@ -21,41 +21,41 @@ def _patch_shared_manager(fresh_manager, monkeypatch):
 
 
 def test_get_prints_resolved_value(fresh_manager, capsys):
-    fresh_manager.config.persist("HOST", "10.0.0.5")
-    ConfigCommand().on_command_get(keys=["HOST"], show_secret=True)
-    assert "HOST=10.0.0.5" in capsys.readouterr().out
+    fresh_manager.config.persist("CNTR_HOST", "10.0.0.5")
+    ConfigCommand().on_command_get(keys=["CNTR_HOST"], show_secret=True)
+    assert "CNTR_HOST=10.0.0.5" in capsys.readouterr().out
 
 
 def test_get_supports_multiple_keys(fresh_manager, capsys):
-    fresh_manager.config.persist("HOST", "10.0.0.5")
+    fresh_manager.config.persist("CNTR_HOST", "10.0.0.5")
     fresh_manager.config.persist("DOCKER_USER", "alice")
-    ConfigCommand().on_command_get(keys=["HOST", "DOCKER_USER"], show_secret=True)
+    ConfigCommand().on_command_get(keys=["CNTR_HOST", "DOCKER_USER"], show_secret=True)
     out = capsys.readouterr().out
-    assert "HOST=10.0.0.5" in out
+    assert "CNTR_HOST=10.0.0.5" in out
     assert "DOCKER_USER=alice" in out
 
 
 def test_explain_reports_source_and_resolved_value(fresh_manager):
-    fresh_manager.config.persist("HOST", "10.0.0.5")
-    info = fresh_manager.config.explain("HOST")
+    fresh_manager.config.persist("CNTR_HOST", "10.0.0.5")
+    info = fresh_manager.config.explain("CNTR_HOST")
     assert info["resolved_value"] == "10.0.0.5"
     assert info["selected_source"] == "persistent"
 
 
 def test_explain_json_output_is_serializable(fresh_manager, capsys):
-    fresh_manager.config.persist("HOST", "10.0.0.5")
-    ConfigCommand().on_command_explain(key="HOST", as_json=True)
+    fresh_manager.config.persist("CNTR_HOST", "10.0.0.5")
+    ConfigCommand().on_command_explain(key="CNTR_HOST", as_json=True)
     payload = json.loads(capsys.readouterr().out)
     assert payload["resolved_value"] == "10.0.0.5"
 
 
 def test_validate_passes_when_all_persisted_values_are_well_typed(fresh_manager):
-    fresh_manager.config.persist("HOST", "10.0.0.5")
+    fresh_manager.config.persist("CNTR_HOST", "10.0.0.5")
     ConfigCommand().on_command_validate()  # must not raise
 
 
 def test_validate_json_reports_valid_true_when_clean(fresh_manager, capsys):
-    fresh_manager.config.persist("HOST", "10.0.0.5")
+    fresh_manager.config.persist("CNTR_HOST", "10.0.0.5")
     ConfigCommand().on_command_validate(as_json=True)
     payload = json.loads(capsys.readouterr().out)
     assert payload["valid"] is True
@@ -84,7 +84,7 @@ def test_validate_does_not_invoke_docker_compose(fresh_manager, monkeypatch):
         raise AssertionError("config validate must not create a docker compose process")
 
     monkeypatch.setattr(fresh_manager.runtime, "create_docker_compose_process", fail)
-    fresh_manager.config.persist("HOST", "10.0.0.5")
+    fresh_manager.config.persist("CNTR_HOST", "10.0.0.5")
     ConfigCommand().on_command_validate()
 
 
@@ -115,3 +115,20 @@ def test_get_missing_unknown_key_raises():
 
     with pytest.raises(ConfigNotFoundError):
         ConfigCommand().on_command_get(keys=["UNDECLARED_MISSING"])
+
+
+def test_validate_checks_raw_persisted_value_under_runtime_override(fresh_manager):
+    from linktools.core import ConfigField
+
+    fresh_manager.config.define(ConfigField(name="TEST_PORT", cast=int))
+    fresh_manager.config.persist("TEST_PORT", "invalid")
+    fresh_manager.config.set("TEST_PORT", 8080)
+    with pytest.raises(ContainerError):
+        ConfigCommand().on_command_validate()
+
+
+def test_mapping_configuration_prints_json(fresh_manager, capsys):
+    fresh_manager.config.persist("COMPOSE_LOGGING", {"driver": "local", "options": {"max-size": "20m"}})
+    ConfigCommand().on_command_get(keys=["COMPOSE_LOGGING"], show_secret=True)
+    content = capsys.readouterr().out.strip().split("=", 1)[1]
+    assert json.loads(content) == {"driver": "local", "options": {"max-size": "20m"}}

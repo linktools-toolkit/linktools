@@ -584,7 +584,7 @@ def test_project_and_backend_are_from_manager(inspector, fresh_manager, monkeypa
     _stub_ids(monkeypatch, fresh_manager, "")
     state = inspector.get_project_state([nginx])
     assert state.project == fresh_manager.project_name
-    assert state.backend == fresh_manager.container_type
+    assert state.backend == "docker"
     assert state.source == "docker-inspect"
 
 
@@ -762,7 +762,7 @@ def test_up_discovers_runtime_without_compose_ps(tmp_path, count):
     names = tuple("app" + str(index) for index in range(count))
     manager = setup_case(tmp_path, [("app", {name: {"image": name + ":old"} for name in names})],
                          running=names)
-    manager.container_type = "docker"
+    manager.docker_sudo_enabled = True
     commands = []
     manager.runtime = SimpleNamespace(create_docker_process=lambda *args, **kwargs: args)
     ids = tuple(format(index + 1, "064x") for index in range(count))

@@ -46,17 +46,17 @@ def test_endpoint_constructs_plain_leaves_without_accessing_producer_state() -> 
     oidc = Authelia.oidc((load_nginx_url(ResolvedSite.find(producer, None), "callback"),))
     access = Authelia.access(lazy_load(fail))
     declarations = endpoint(
-        producer, domain=domain, proxy=proxy, auth=auth, auth_bypass=bypass,
-        waf_bypass=bypass, auth_headers=headers, template_vars=variables, template=template,
+        producer, domain=domain, proxy=proxy, auth=Nginx.Auth(enabled=auth, bypass=bypass, headers=headers),
+        waf=Nginx.Waf(enabled=None, bypass=bypass), template_vars=variables, template=template,
         extensions=((public, direct), [access, oidc]),
     )
     assert type(declarations) is tuple
     assert len(declarations) == 5
     site, public_copy, direct_copy, access_copy, oidc_copy = declarations
     assert isinstance(site, Nginx)
-    assert site.server_name is domain and site.proxy is proxy and site.auth is auth
-    assert site.auth_bypass is bypass and site.waf_bypass is bypass
-    assert site.auth_headers is headers and site.template_vars is variables and site.template is template
+    assert site.server_name is domain and site.proxy is proxy and site.auth.enabled is auth
+    assert site.auth.bypass is bypass and site.waf.bypass is bypass
+    assert site.auth.headers is headers and site.template_vars is variables and site.template is template
     assert not hasattr(site, "key") and not hasattr(site, "link") and not hasattr(site, "auth_rule")
     assert public_copy is not public and direct_copy is not direct
     assert public_copy.display_category.apps is True
@@ -98,7 +98,7 @@ def test_endpoint_optional_leaves_are_explicit(direct: bool, callbacks: bool, co
 
 def test_endpoint_resolves_public_direct_and_oidc_paths_independently() -> None:
     reads = []
-    values = {"NGINX_HTTPS_ENABLE": True, "NGINX_HTTPS_PORT": 9443, "APP_PORT": 8080, "HOST": "host.test"}
+    values = {"NGINX_HTTPS_ENABLED": True, "NGINX_HTTPS_PORT": 9443, "APP_PORT": 8080, "CNTR_HOST": "host.test"}
 
     def config(key: str, **kwargs: object) -> "int | str":
         reads.append(key)
@@ -118,10 +118,10 @@ def test_endpoint_resolves_public_direct_and_oidc_paths_independently() -> None:
                                       containers={"nginx": SimpleNamespace(sites={declarations[0]: site})})
     assert reads == []
     assert declarations[2].resolve_url(producer.config) == "http://host.test:8080/ui"
-    assert reads == ["APP_PORT", "HOST"]
+    assert reads == ["APP_PORT", "CNTR_HOST"]
     assert declarations[1].resolve_url(producer.config) == "https://app.test:9443/ui"
     assert declarations[3].resolve_redirect_uris(producer.config) == ("https://app.test:9443/callback", "https://app.test:9443/return")
-    assert reads == ["APP_PORT", "HOST", "NGINX_HTTPS_ENABLE"] + ["NGINX_HTTPS_PORT"] * 4
+    assert reads == ["APP_PORT", "CNTR_HOST", "NGINX_HTTPS_ENABLED"] + ["NGINX_HTTPS_PORT"] * 4
     assert declarations[0] is site._declaration
 
 
@@ -231,7 +231,7 @@ def test_endpoint_preserves_explicit_access_references_without_mutating_them() -
 
 
 def test_endpoint_binds_reused_access_and_public_links_to_each_actual_site() -> None:
-    values = {"NGINX_HTTPS_ENABLE": True, "NGINX_HTTPS_PORT": 443}
+    values = {"NGINX_HTTPS_ENABLED": True, "NGINX_HTTPS_PORT": 443}
     producer = SimpleNamespace(name="app", get_config=lambda key, **kwargs: values[key])
     producer.config = Config(None, ConfigSchema(), [])
     producer.config.get = producer.get_config
@@ -379,7 +379,7 @@ def test_oidc_explicit_url_placeholder_is_lazy_and_validated_after_expansion(act
 def test_endpoint_binds_unreferenced_url_without_mutating_shared_inputs(shared_link: bool) -> None:
     from linktools.errors import ConfigError
     config = Config(None, ConfigSchema(), [])
-    config.get = lambda key, **kwargs: {"NGINX_HTTPS_ENABLE": True, "NGINX_HTTPS_PORT": 443}[key]
+    config.get = lambda key, **kwargs: {"NGINX_HTTPS_ENABLED": True, "NGINX_HTTPS_PORT": 443}[key]
     producer = SimpleNamespace(name="app", config=config, get_config=config.get)
     original_url = load_nginx_url(path="/ui/#/setup", queries={"q": "a b"})
     original = Flare.public("App", "web", url=original_url)
@@ -423,7 +423,7 @@ def test_endpoint_unreferenced_url_skips_path_query_and_secret_for_disabled_site
 
 def test_endpoint_preserves_explicit_url_reference_to_another_endpoint() -> None:
     config = Config(None, ConfigSchema(), [])
-    config.get = lambda key, **kwargs: {"NGINX_HTTPS_ENABLE": True, "NGINX_HTTPS_PORT": 443}[key]
+    config.get = lambda key, **kwargs: {"NGINX_HTTPS_ENABLED": True, "NGINX_HTTPS_PORT": 443}[key]
     producer = SimpleNamespace(name="app", config=config, get_config=config.get)
     first = endpoint(producer, domain="one.test")
     url = load_nginx_url(ResolvedSite.find(producer, first), path="/ui")
