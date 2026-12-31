@@ -67,9 +67,10 @@ class Nginx(Integration):
         from linktools.core import LazyProvider
 
         def get_domain(config: "ConfigResolver") -> str:
-            if not container.containers["nginx"].enable:
+            nginx = container.containers["nginx"]
+            if not nginx.enable:
                 return ""
-            root = config.get("NGINX_ROOT_DOMAIN")
+            root = nginx.validate_root_domain(config.get("NGINX_ROOT_DOMAIN"))
             if (not config.get("NGINX_WILDCARD_DOMAIN_ENABLED", type=bool)
                     or not isinstance(root, str) or root.lower() in ("", "_", "localhost")
                     or root.rsplit(".", 1)[-1].isdigit()):

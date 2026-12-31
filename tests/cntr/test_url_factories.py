@@ -245,6 +245,7 @@ def test_url_helpers_invalid_base_skips_whole_path(factory):
 ])
 def test_nginx_inherited_domain_never_qualifies_an_unset_root(root, wildcard, name, nginx_enabled, expected):
     from linktools.core import ConfigField, DictSource
+    from _harness import builtin_container_type
 
     config = Config(None, ConfigSchema(), [DictSource({
         "NGINX_ROOT_DOMAIN": root,
@@ -252,9 +253,12 @@ def test_nginx_inherited_domain_never_qualifies_an_unset_root(root, wildcard, na
         "NGINX_HTTPS_ENABLED": False,
         "NGINX_HTTP_PORT": 8080,
     })])
+    nginx = object.__new__(builtin_container_type("100-nginx"))
+    nginx.enable = nginx_enabled
+    nginx.get_config = config.get
     producer = SimpleNamespace(
         name="app", config=config, get_config=config.get,
-        containers={"nginx": SimpleNamespace(enable=nginx_enabled)},
+        containers={"nginx": nginx},
         manager=SimpleNamespace(integration_snapshot={"nginx"} if nginx_enabled else set()),
     )
     config.schema.define(ConfigField("SITE_DOMAIN", provider=Nginx.domain(producer, name)))

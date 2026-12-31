@@ -391,11 +391,11 @@ certificate.
 The built-in HTTPS configuration requires a DNS root such as `example.com`
 even when wildcard routing is off. Nginx validates that input before the
 certificate build. HTTP route placeholders are not certificate names.
-Read the shared `NGINX_ROOT_DOMAIN` field directly in container code and
-templates. It preserves HTTP routing values (`""`, `_`, and `localhost`);
-they are not certificate names. Use Nginx's DNS validation when a consumer
-specifically requires a DNS name, rather than making each consumer interpret
-the routing placeholders.
+The shared `NGINX_ROOT_DOMAIN` field stores a routing value (`""`, `_`,
+and `localhost` are valid raw values). Nginx's `validate_root_domain`
+checks the value at the consumer boundary against the effective HTTPS
+policy. Reading, editing and validating individual configuration values
+does not enforce certificate requirements.
 
 Import the URL factories from `linktools.cntr.ext`:
 

@@ -81,3 +81,69 @@ def test_legacy_environment_does_not_block_unrelated_installed_container(
         manager.compose_operations.select()
     manager.installed_state.remove("nginx")
     assert {container.name for container in manager.compose_operations.select().project_containers} == {"lldap"}
+
+
+def test_root_domain_batch_update_validates_types_before_effective_policy(tmp_path, monkeypatch, capsys):
+    from linktools.core import Config
+    from linktools.errors import ConfigError
+
+    manager = _fresh_standalone_manager(tmp_path)
+    manager.installed_state.add("nginx")
+    monkeypatch.setattr(cntr_shared, "manager", manager)
+    manager.load_installed_config_metadata()
+    manager.config.persist_many({"NGINX_HTTPS_ENABLED": True, "NGINX_ROOT_DOMAIN": "example.test"})
+    command = ConfigCommand()
+    command.on_command_set(configs={"NGINX_HTTPS_ENABLED": "false", "NGINX_ROOT_DOMAIN": "_"})
+    assert manager.config.get("NGINX_HTTPS_ENABLED") is False
+    assert manager.config.get("NGINX_ROOT_DOMAIN") == "_"
+    nginx = manager.containers["nginx"]
+    assert nginx.root_domain == "_"
+
+    # Persisted values are individually valid even when the effective
+    # combination cannot be consumed by HTTPS.
+    command.on_command_set(configs={"NGINX_HTTPS_ENABLED": "true"})
+    command.on_command_list(names=[], show_secret=True)
+    assert "NGINX_ROOT_DOMAIN=_" in capsys.readouterr().out
+    command.on_command_get(keys=["NGINX_ROOT_DOMAIN"], show_secret=True)
+    assert "NGINX_ROOT_DOMAIN=_" in capsys.readouterr().out
+    command.on_command_explain(key="NGINX_ROOT_DOMAIN", as_json=True)
+    assert '"resolved_value": "_"' in capsys.readouterr().out
+    command.on_command_validate()
+    nginx.enable = False
+    assert nginx.root_domain == "_"
+    nginx.enable = True
+    monkeypatch.setattr(nginx, "prepare_files", lambda *a, **kw: pytest.fail("invalid configuration prepared"))
+    with Config.read_only_resolution():
+        with pytest.raises(ConfigError, match="Configure NGINX_ROOT_DOMAIN.*HTTPS"):
+            nginx.root_domain
+    with pytest.raises(ConfigError, match="Configure NGINX_ROOT_DOMAIN.*HTTPS"):
+        nginx.acme_ssl_domains
+    with pytest.raises(ConfigError, match="Configure NGINX_ROOT_DOMAIN.*HTTPS"):
+        nginx._rendered_site_files
+    with pytest.raises(ConfigError, match="Configure NGINX_ROOT_DOMAIN.*HTTPS"):
+        nginx.docker_compose
+    with pytest.raises(ConfigError, match="Configure NGINX_ROOT_DOMAIN.*HTTPS"):
+        manager.planner.plan("up")
+    command.on_command_set(configs={"NGINX_ROOT_DOMAIN": "example.test"})
+    assert nginx.root_domain == "example.test"
+
+
+def test_nginx_domain_validates_consumed_root_using_nginx_policy(tmp_path):
+    from types import SimpleNamespace
+    from linktools.cntr.ext import Nginx
+    from linktools.core import Config, ConfigField, ConfigSchema, DictSource
+    from linktools.errors import ConfigError
+
+    manager = _fresh_standalone_manager(tmp_path)
+    manager.installed_state.add("nginx")
+    manager.load_installed_config_metadata()
+    manager.config.persist_many({"NGINX_HTTPS_ENABLED": True, "NGINX_ROOT_DOMAIN": "valid.example"})
+    producer = SimpleNamespace(name="app", containers=manager.containers)
+    config = Config(None, ConfigSchema(), [DictSource({
+        "NGINX_ROOT_DOMAIN": "_", "NGINX_WILDCARD_DOMAIN_ENABLED": False,
+    })])
+    config.schema.define(ConfigField("SITE_DOMAIN", provider=Nginx.domain(producer)))
+    with pytest.raises(ConfigError, match="Configure NGINX_ROOT_DOMAIN.*HTTPS"):
+        config.get("SITE_DOMAIN")
+    manager.config.set("NGINX_HTTPS_ENABLED", False)
+    assert config.get("SITE_DOMAIN") == "_"

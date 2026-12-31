@@ -159,9 +159,13 @@ class Container(BaseContainer):
                     redirects.append(redirect)
         return tuple(sorted(redirects))
 
+    @property
+    def root_domain(self) -> str:
+        return self.containers["nginx"].validate_root_domain(self.get_config("NGINX_ROOT_DOMAIN"))
+
     @cached_property
     def acl_config(self) -> str:
-        root = self.get_config("NGINX_ROOT_DOMAIN")
+        root = self.root_domain
         policy = "two_factor" if self.get_config("AUTHELIA_MIN_AUTH_LEVEL") > 1 else "one_factor"
         rules = list(self.acl_rules)
         rules.append({

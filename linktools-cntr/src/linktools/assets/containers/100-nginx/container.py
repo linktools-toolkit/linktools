@@ -14,9 +14,9 @@ from jinja2 import Environment, FileSystemLoader, PrefixLoader, StrictUndefined,
 from linktools import utils
 from linktools.cntr import BaseContainer, ContainerError
 from linktools.cntr.container import ContainerTemplateError
-from linktools.core import Config, ConfigValue, ConfigField, PromptProvider, LazyProvider, ConfirmProvider
+from linktools.core import ConfigValue, ConfigField, PromptProvider, LazyProvider, ConfirmProvider
 from linktools.decorator import cached_property
-from linktools.errors import ConfigNotFoundError
+from linktools.errors import ConfigError, ConfigNotFoundError
 from linktools.rich import choose
 from linktools.runtime import lazy_load
 from linktools.types import MISSING
@@ -137,7 +137,7 @@ class Container(BaseContainer):
             NGINX_TAG="stable-alpine",
             NGINX_WILDCARD_DOMAIN_ENABLED=ConfigField(cast=bool, default=False),
             NGINX_ROOT_DOMAIN=ConfigField.chain(
-                PromptProvider(cached=True), cast=self._resolve_root_domain, default="_",
+                PromptProvider(cached=True), cast=str, default="_",
             ),
             NGINX_HTTP_PORT=ConfigField.chain(
                 PromptProvider(cached=True), cast=int, default=80,
@@ -217,25 +217,23 @@ class Container(BaseContainer):
         return (len(value) <= 253 and not labels[-1].isdigit() and
                 all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in labels))
 
-    def _resolve_root_domain(self, domain: str) -> str:
-        if not self.enable or (isinstance(domain, str) and "." in domain and self._dns_name(domain)):
+    def validate_root_domain(self, domain: str) -> str:
+        """Require a certificate-compatible root when HTTPS is enabled."""
+        if (isinstance(domain, str) and "." in domain and self._dns_name(domain)) or not self.enable:
             return domain
-        if Config.is_read_only_resolution():
-            try:
-                https = self.config.peek("NGINX_HTTPS_ENABLED")
-            except ConfigNotFoundError:
-                return domain
-        else:
-            https = self.get_config("NGINX_HTTPS_ENABLED", type=bool)
-        if https:
-            raise ValueError("Configure NGINX_ROOT_DOMAIN with a DNS domain for HTTPS.")
+        if self.get_config("NGINX_HTTPS_ENABLED", type=bool):
+            raise ConfigError("Configure NGINX_ROOT_DOMAIN with a DNS domain for HTTPS.")
         return domain
+
+    @property
+    def root_domain(self) -> str:
+        return self.validate_root_domain(self.get_config("NGINX_ROOT_DOMAIN"))
 
     @cached_property
     def acme_ssl_domains(self) -> "list[str]":
         if not self.get_config("NGINX_HTTPS_ENABLED", type=bool):
             return []
-        domain = self.get_config("NGINX_ROOT_DOMAIN")
+        domain = self.root_domain
         result = [domain, f"*.{domain}"]
         for site in self.sites.values():
             if not site.enabled or not site.https:
@@ -253,7 +251,7 @@ class Container(BaseContainer):
         return shlex.quote(str(value))
 
     def _get_default_index_url(self):
-        root = self.get_config("NGINX_ROOT_DOMAIN")
+        root = self.root_domain
         https = self.get_config("NGINX_HTTPS_ENABLED", type=bool)
         return utils.make_url(
             "https" if https else "http",
@@ -267,7 +265,7 @@ class Container(BaseContainer):
         if context.target_services is not None and "nginx" not in context.target_services:
             return
         https = self.get_config("NGINX_HTTPS_ENABLED", type=bool)
-        root = self.get_config("NGINX_ROOT_DOMAIN")
+        root = self.root_domain
         domain = root if https else None
         if not https and self.get_config("NGINX_WILDCARD_DOMAIN_ENABLED", type=bool):
             if not isinstance(root, str) or root.lower() == "localhost" or not self._dns_name(root):
@@ -441,6 +439,8 @@ class Container(BaseContainer):
     def _rendered_site_files(self) -> "tuple[dict[str, str], bool]":
         """Evaluate business templates once for this declaration snapshot."""
         from types import SimpleNamespace
+        if self.get_config("NGINX_HTTPS_ENABLED", type=bool):
+            self.root_domain
         rendered = []
         active = []
         for site in self.sites.values():
