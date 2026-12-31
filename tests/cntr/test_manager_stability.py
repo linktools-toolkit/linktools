@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Verifies the stable public contract of ContainerManager: its public
-surface, fields override dispatch, migration retry semantics, and
+surface, fields override dispatch, and
 persistent vs transient store routing, so internal reorganization cannot
 silently change any of them.
 """

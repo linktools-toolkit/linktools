@@ -349,6 +349,7 @@ SafeLine 首次渲染时生成并保存两份独立的内部凭据：Detector、
 ### Configuration contract
 
 Use the canonical configuration keys in persisted settings, profiles and environment variables.
+Container and repository state and per-container operational settings use the current persistent store only.
 
 The canonical boolean keys are `NGINX_HTTPS_ENABLED`, `NGINX_AUTH_ENABLED`,
 `NGINX_WAF_ENABLED`, `NGINX_WILDCARD_DOMAIN_ENABLED`,
