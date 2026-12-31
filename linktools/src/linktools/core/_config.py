@@ -260,10 +260,9 @@ class ConfigField:
         """Normalize one ``configs``-dict entry into a ``ConfigField`` named
         ``name``, without defining it on any schema.
 
-        Shared by ``Config.update_defaults`` and any caller that needs the
-        resulting ``ConfigField`` before deciding whether/how to define it
-        (e.g. cntr's container config registration, which checks field
-        ownership/collisions first) -- ``value`` is a ``ConfigField`` (kept
+        Shared by ``Config.update_defaults`` and callers that need the
+        resulting ``ConfigField`` before registering it. ``value`` is a
+        ``ConfigField`` (kept
         as-is if already named ``name``, else copied under it), a bare
         ``ConfigProvider`` (wrapped with no default), or a plain default
         value.

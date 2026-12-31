@@ -45,9 +45,7 @@ class ContainerManager:
         self.logger = environ.get_logger("container")
 
         self.config = self.environ.build_config("container", "", profile_defaults=True)
-        self._config_field_owners = {}
-        for key, spec in self.fields.items():
-            self.register_config_field("manager", ConfigField.coerce(key, spec))
+        self.config.update_defaults(**self.fields)
 
         # Discovery errors are retained for diagnostics such as Doctor.
         self.container_load_errors: "list[ContainerLoadError]" = []
@@ -300,18 +298,6 @@ class ContainerManager:
             for declaration in declarations:
                 if declaration.consumer == consumer_name:
                     yield self.containers[producer_name], declaration
-
-    def register_config_field(self, owner: str, field: ConfigField) -> None:
-        previous_owner = self._config_field_owners.get(field.name)
-        if previous_owner is not None:
-            previous = self.config.schema.get(field.name)
-            if vars(previous) == vars(field):
-                return
-            if previous_owner != owner:
-                raise ContainerError("Conflicting config field %s declared by %s and %s" %
-                                     (field.name, previous_owner, owner))
-        self.config.define(field)
-        self._config_field_owners[field.name] = owner
 
     def load_installed_config_metadata(self) -> "list[BaseContainer]":
         """Load installed containers and register their own config fields,

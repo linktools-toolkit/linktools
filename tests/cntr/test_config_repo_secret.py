@@ -176,18 +176,30 @@ def test_validate_uses_repo_field_secret_and_never_prints_it(monkeypatch, tmp_pa
     assert _SECRET_VALUE not in out
 
 
-def test_two_repos_disagreeing_on_a_field_spec_are_rejected(tmp_path):
-    from linktools.cntr import ContainerError
-    repo_a = _repo_with_port_field(tmp_path, "repo_a", "ConfigField(secret=True)")
-    repo_b = _repo_with_port_field(tmp_path, "repo_b", "ConfigField(secret=False)")
+def test_shared_fields_follow_registration_order(tmp_path):
+    from linktools.core import ConfigField, PromptProvider
 
+    repo_a = _repo_with_port_field(tmp_path, "repo_a", "ConfigField(default=8000, secret=True)")
+    repo_b = _repo_with_port_field(tmp_path, "repo_b", "ConfigField(default=9000, secret=False)")
     manager = _fresh_standalone_manager(tmp_path)
     manager.repos.add(str(repo_a))
     manager.repos.add(str(repo_b))
     manager.installed_state.add("repo_a", "repo_b")
+    manager.prepare_installed_containers()
+    first, second = manager.containers["repo_a"], manager.containers["repo_b"]
+    first.register_fields()
+    assert manager.config.get("PORT") == 8000
+    assert manager.config.schema.get("PORT").secret is True
+    second.register_fields()
+    assert manager.config.get("PORT") == 9000
+    assert manager.config.schema.get("PORT").secret is False
 
-    with pytest.raises(ContainerError, match="Conflicting config field PORT"):
-        manager.prepare_installed_containers()
+    # Independent equivalent providers are equally valid declarations.
+    a = ConfigField("PORT", provider=PromptProvider(cached=True))
+    b = ConfigField("PORT", provider=PromptProvider(cached=True))
+    first.register_dynamic_config_field(a)
+    second.register_dynamic_config_field(b)
+    assert manager.config.schema.get("PORT") is b
 
 
 def _plain_repo(tmp_path, name):

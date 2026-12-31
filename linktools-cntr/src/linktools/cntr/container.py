@@ -105,7 +105,7 @@ class BaseContainer(metaclass=AbstractMetaClass):
     def settings(self) -> "ConfigNamespace":
         """Return this container's persistent operational settings namespace.
 
-        Backed by ``manager.settings`` (``cntr.json``, not
+        Backed by ``manager.settings`` (``container.json``, not
         ``environ.cache``): unlike cache, this is never age-swept by
         ``clean_temp_files``, since real user configuration lives here (e.g.
         ``ct-cntr mount``'s persisted paths) -- data an unused-for-N-days
@@ -340,15 +340,13 @@ class BaseContainer(metaclass=AbstractMetaClass):
     def register_fields(self) -> None:
         """Register static and optional declarations without evaluating providers."""
         with Config.read_only_resolution():
-            for key, spec in self.fields.items():
-                self.manager.register_config_field("container:" + self.name, ConfigField.coerce(key, spec))
-            for key, spec in self.extra_fields.items():
-                self.manager.register_config_field("container:" + self.name, ConfigField.coerce(key, spec))
+            self.config.update_defaults(**self.fields)
+            self.config.update_defaults(**self.extra_fields)
 
     def register_dynamic_config_field(self, field: "ConfigField") -> str:
         """Register a single ad-hoc ``ConfigField`` this container defines
         at call time (``get_config(ConfigField(...))``)."""
-        self.manager.register_config_field("container:" + self.name, field)
+        self.config.define(field)
         return field.name
 
     def _resolve_config_key(self, key: "ConfigKeyType") -> str:
