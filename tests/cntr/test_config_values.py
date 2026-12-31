@@ -395,3 +395,44 @@ def test_policy_objects_inherit_global_switch_without_explicit_enabled(enabled: 
     assert site.auth is site.waf is enabled
     assert site.auth_bypass == (("/auth",) if enabled else ())
     assert site.waf_bypass == (("/waf",) if enabled else ())
+
+
+@pytest.mark.parametrize("values", [(ConfigRef("PATH"),), [ConfigRef("PATH")]])
+def test_site_bypass_resolves_native_collection_once(monkeypatch, values) -> None:
+    config = make_config(PATH=r"^/public/", NGINX_WAF_ENABLED=True)
+    site = make_site(config, Nginx.site("app.test", waf=Nginx.Waf(bypass=values)), ("nginx", "safeline"))
+    calls = []
+    resolve = config.resolve
+
+    def recorded(value):
+        calls.append(value)
+        return resolve(value)
+
+    monkeypatch.setattr(config, "resolve", recorded)
+    assert site.waf_bypass == (r"^/public/",)
+    assert calls.count(r"^/public/") == 1
+
+
+def test_site_rejects_mapping_as_bypass_sequence() -> None:
+    site = make_site(make_config(NGINX_WAF_ENABLED=True),
+                     Nginx.site("app.test", waf=Nginx.Waf(bypass={"^/public/": False})),
+                     ("nginx", "safeline"))
+    with pytest.raises(ContainerError, match="waf.bypass must be a sequence of strings"):
+        site.waf_bypass
+
+
+def test_site_auth_headers_resolve_native_mapping_once(fresh_manager, monkeypatch) -> None:
+    config = make_config(TOKEN="value", NGINX_HTTPS_ENABLED=True, NGINX_AUTH_ENABLED=True)
+    site = make_site(config, Nginx.site("app.test", auth=Nginx.Auth(headers={"Authorization": ConfigRef("TOKEN")})),
+                     ("nginx", "authelia"))
+    site.producer.manager.containers["nginx"] = fresh_manager.containers["nginx"]
+    calls = []
+    resolve = config.resolve
+
+    def recorded(value):
+        calls.append(value)
+        return resolve(value)
+
+    monkeypatch.setattr(config, "resolve", recorded)
+    assert dict(site.auth_headers) == {"Authorization": "value"}
+    assert calls.count("value") == 1

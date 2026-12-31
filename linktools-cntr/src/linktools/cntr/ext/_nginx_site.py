@@ -132,16 +132,16 @@ class ResolvedSite:
             requested = self.producer.config.resolve(self._declaration.https)
         if requested is not None and not isinstance(requested, bool):
             self._error(name + " must be None or a boolean")
-        if requested is not None and not bool(requested):
+        if requested is False:
             return False
         global_value = self.producer.get_config("NGINX_%s_ENABLED" % name.upper(), type=bool)
-        if requested is not None and bool(requested) and not global_value:
+        if requested is True and not global_value:
             self._error(name + " explicitly requires a disabled global capability")
-        result = global_value if requested is None else bool(requested)
+        result = global_value if requested is None else requested
         provider = {"waf": "safeline", "auth": "authelia"}.get(name)
         if result and provider and provider not in self.producer.manager.integration_snapshot:
             self._error(name + " requires installed " + provider)
-        return bool(result)
+        return result
 
     @cached_property
     def https(self) -> bool:
@@ -192,18 +192,23 @@ class ResolvedSite:
 
     def _sequence(self, value: "Any", field: str) -> "tuple[str, ...]":
         values = self.producer.config.resolve(value)
-        if isinstance(values, (str, bytes)):
+        if isinstance(values, (str, bytes, Mapping)):
             self._error(field + " must be a sequence of strings")
-        try:
-            return tuple(self._text(self.producer.config.resolve(value), field) for value in values)
-        except TypeError:
-            self._error(field + " must be a sequence of strings")
+        if type(values) not in (tuple, list):
+            try:
+                values = tuple(values)
+            except TypeError:
+                self._error(field + " must be a sequence of strings")
+            values = self.producer.config.resolve(values)
+        return tuple(self._text(value, field) for value in values)
 
     def _mapping(self, value: "Any", field: str, resolve: bool = True) -> "Mapping":
         if resolve:
             value = self.producer.config.resolve(value)
         if not isinstance(value, Mapping):
             self._error(field + " must be a mapping")
+        if resolve and type(value) is dict:
+            return MappingProxyType(value)
         return MappingProxyType(self.producer.config.resolve(dict(value)) if resolve else dict(value))
 
     @cached_property
