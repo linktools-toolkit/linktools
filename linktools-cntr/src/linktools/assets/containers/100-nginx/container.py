@@ -354,7 +354,7 @@ class Container(BaseContainer):
             headers["X-Auth-" + name] = (
                 "$identity_" + site.var_name + "_" + name.lower()
                 if site.auth and not authentication else "")
-        auth_headers = self.validated_auth_headers(site.auth_headers) if site.auth else {}
+        auth_headers = site.auth_headers if site.auth else {}
         if not authentication:
             for index, key in enumerate(auth_headers):
                 headers[key] = "$credential_" + site.var_name + "_" + str(index)

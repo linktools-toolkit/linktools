@@ -221,8 +221,9 @@ class ResolvedSite:
         headers = self._auth_policy.headers
         if headers is None:
             return MappingProxyType({})
-        return MappingProxyType({self._text(k, "auth.headers name"): self._text(v, "auth.headers value")
-                                 for k, v in self._mapping(headers, "auth.headers").items()})
+        resolved = {self._text(k, "auth.headers name"): self._text(v, "auth.headers value")
+                    for k, v in self._mapping(headers, "auth.headers").items()}
+        return MappingProxyType(self.producer.manager.containers["nginx"].validated_auth_headers(resolved))
 
     @cached_property
     def cert_domains(self) -> "tuple[str, ...]":

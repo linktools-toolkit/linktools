@@ -289,6 +289,49 @@ def test_shared_hostname_routes_merge_with_independent_auth_maps(fresh_manager, 
         assert "auth_request_set $auth_success_" + site.var_name in server
 
 
+def test_site_auth_headers_validated_once_for_maps_and_locations(fresh_manager, tmp_path, monkeypatch):
+    nginx = fresh_manager.containers["nginx"]
+    source = tmp_path / "site.conf"
+    source.write_text(
+        '{% from "nginx/headers.j2" import proxy_headers, grpc_headers with context %}'
+        'location /http { {{ proxy_headers() }} proxy_pass http://app:8080; }'
+        'location /grpc { {{ grpc_headers() }} grpc_pass grpc://app:8081; }')
+    site = generation_site(nginx, template=source, https=True,
+                           auth=Nginx.Auth(enabled=True, headers={"Z-Role": "trusted", "Authorization": "Bearer token"}))
+    nginx.__dict__["sites"] = {site._declaration: site}
+    validate = nginx.validated_auth_headers
+    calls = []
+
+    def counted(headers):
+        calls.append(tuple(headers))
+        return validate(headers)
+
+    monkeypatch.setattr(nginx, "validated_auth_headers", counted)
+    files = prepared_config(nginx)
+    server = files["sites/generated.conf"]
+    assert calls == [("Z-Role", "Authorization")]
+    assert tuple(site.auth_headers) == ("Authorization", "Z-Role")
+    for directive in ("proxy_set_header", "grpc_set_header"):
+        assert f'{directive} "Authorization" "$credential_{site.var_name}_0";' in server
+        assert f'{directive} "Z-Role" "$credential_{site.var_name}_1";' in server
+    assert f'map $auth_verified_{site.var_name} $credential_{site.var_name}_0' in server
+    assert 'default ${http_authorization};' in server
+    assert '1 "Bearer token";' in server
+    assert 'default ${http_z_role};' in server
+    assert '1 "trusted";' in server
+
+
+@pytest.mark.parametrize("headers", [
+    {"X-Auth-User": "bad"}, {"X-Proxy-Original-Host": "bad"},
+    {"My-Key": "x", "my-key": "y"}, {"Bad\nKey": "x"},
+])
+def test_site_auth_header_validation_rejects_invalid_declarations(fresh_manager, headers):
+    nginx = fresh_manager.containers["nginx"]
+    site = generation_site(nginx, https=True, auth=Nginx.Auth(enabled=True, headers=headers))
+    with pytest.raises(ContainerError):
+        site.resolve()
+
+
 def test_shared_hostname_preserves_independent_auth_and_bypass(fresh_manager, tmp_path):
     nginx = fresh_manager.containers["nginx"]
     public_template = tmp_path / "public.conf"

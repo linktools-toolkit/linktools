@@ -86,7 +86,7 @@ def test_config_values_disabled_auth_waf_do_not_read_globals_or_fields() -> None
     assert dict(site.auth_headers) == {} and site.auth_bypass == site.waf_bypass == ()
 
 
-def test_config_values_site_mapping_and_sequence_normalize_before_validation() -> None:
+def test_config_values_site_mapping_and_sequence_normalize_before_validation(fresh_manager) -> None:
     config = make_config(ENABLE=True, TOKEN="token", BYPASS=r"^/public/",
                          NGINX_HTTPS_ENABLED=True, NGINX_AUTH_ENABLED=True)
     declaration = Nginx.site("app.test", proxy=ConfigRef("OPTIONAL", default=None),
@@ -96,6 +96,7 @@ def test_config_values_site_mapping_and_sequence_normalize_before_validation() -
                                              headers=UserDict({"Authorization": ConfigFormat("Bearer {token}", token=ConfigRef("TOKEN"))}),
                                              bypass=(ConfigRef("BYPASS"),)))
     site = make_site(config, declaration, ("nginx", "authelia"))
+    site.producer.manager.containers["nginx"] = fresh_manager.containers["nginx"]
     assert site.resolve() is site
     assert dict(site.auth_headers) == {"Authorization": "Bearer token"}
     assert site.auth_bypass == (r"^/public/",)
