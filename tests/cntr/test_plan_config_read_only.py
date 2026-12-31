@@ -30,12 +30,25 @@ def test_plan_blocks_new_secret_before_selection_can_persist_it(tmp_path):
     assert not Config.is_read_only_resolution()
 
 
-def test_container_settings_never_opens_cache_in_read_only_scope():
+def test_legacy_manager_migration_is_skipped_in_read_only_scope(tmp_path):
+    from linktools.cntr._migrate import migrate_legacy_settings
+    legacy = tmp_path / "config" / "containers.yml"
+    legacy.parent.mkdir()
+    legacy.write_text('["nginx"]')
+    manager = SimpleNamespace(data_path=tmp_path)
+    store = ConfigStore(tmp_path / "container.json")
+    with Config.read_only_resolution():
+        assert migrate_legacy_settings(manager, store) is store
+    assert legacy.read_text() == '["nginx"]'
+    assert not (tmp_path / "container.json").exists()
+
+
+def test_legacy_container_migration_never_opens_cache_in_read_only_scope():
     from linktools.cntr import BaseContainer
     class Environment:
         @property
         def cache(self):
-            raise AssertionError("read-only planning must not open the cache")
+            raise AssertionError("read-only planning must not open legacy cache")
     namespace = SimpleNamespace()
     manager = SimpleNamespace(logger=None, environ=Environment(),
                               settings=SimpleNamespace(namespace=lambda name: namespace))

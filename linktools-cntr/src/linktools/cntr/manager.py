@@ -174,7 +174,12 @@ class ContainerManager:
         INSTALLED_REPOS (top-level keys) plus each container's own operational
         settings (namespaced ``cntr:app:<name>`` keys, see BaseContainer.settings).
         """
-        return self.environ.build_config_store("container.json")
+        from ._migrate import migrate_legacy_settings
+
+        return migrate_legacy_settings(
+            self, 
+            self.environ.build_config_store("container.json")
+        )
 
     @cached_property
     def cache(self) -> "CacheNamespace":
